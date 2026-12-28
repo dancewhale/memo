@@ -1,6 +1,6 @@
 # Go AI 交互项目调研
 
-2026-12-28。服务于 [D09、D33–D39、D76–D79](../core.md)、[AI 工作流](../workflows/ai.md) 与 [AI 集成方案](integrations.md)。版本、许可证和活跃度于 2026-12-28 通过 GitHub API 与 Go 模块代理核对。本文只记录候选与取舍建议，没有确定依赖或会话存储方案。
+2026-12-28。服务于 [D09、D33–D39、D76–D79](../decisions.md)、[AI 工作流](../workflows/ai.md) 与 [AI 集成方案](integrations.md)。版本、许可证和活跃度于 2026-12-28 通过 GitHub API 与 Go 模块代理核对。本文只记录候选与取舍建议，没有确定依赖或会话存储方案。
 
 ## 需求约束
 

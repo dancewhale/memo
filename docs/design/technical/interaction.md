@@ -1,10 +1,10 @@
 # 技术方案：Emacs 交互与可编程扩展
 
-[总体设计](../core.md) · [跨来源用例](../workflows/ai.md) · [文档读写](documents.md)
+[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../PIM-Requirements.md) · [跨来源用例](../workflows/ai.md) · [文档读写](documents.md)
 
 ## 既有决定与早期候选
 
-以[需求记录](../PIM-Requirements.md) D01、D02、D04、D10 和[总体设计](../core.md) D33 为当前基线。使用者熟悉 Python、Go、容器和 Kubernetes，了解 JavaScript、C，写过 Elisp 及 Emacs 与 Go 的 RPC。希望减少复杂 Elisp 的阅读、重构和隐式状态排查成本，不要求彻底替代它。
+以[决策登记表](../decisions.md) D01、D02、D04、D10、D33、D34 为当前基线。使用者熟悉 Python、Go、容器和 Kubernetes，了解 JavaScript、C，写过 Elisp 及 Emacs 与 Go 的 RPC。希望减少复杂 Elisp 的阅读、重构和隐式状态排查成本，不要求彻底替代它。
 
 - **图形 Emacs 与 Daemon 常驻**。Elisp 负责完整交互、命令和主要工作流编排，包括 Buffer、Window、Frame、Minibuffer、Completion、快捷键、预览以及 Org 原生编辑。优先保留与源码、终端、Git 等环境的组合能力。
 - **后端使用 Go**（D33，取代 D03）。复杂业务计算、解析、索引、检索、聚合和外部数据适配应可独立运行及测试。避免把当前光标、窗口和交互步骤同时维护在两端。
