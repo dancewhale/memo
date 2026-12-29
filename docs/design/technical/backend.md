@@ -100,6 +100,8 @@ S1 暂不实现 document、index、domain、storage 业务逻辑，测试使用�
 
 ### 实现状态（原型）
 
+S5 原型位于 `internal/config`（数据根/索引根优先级）、`internal/storage/raw`（`records/<domain>/<id>.json` 单记录版本原子写入、内容寻址 blob）、`internal/index`（管理代号目录、`Observe` 合并更新、后台退避重试、SQLite 代号重建与查询引用切换、覆盖与作用域状态、原始记录索引）及 `internal/adapter`（文件扫描、`emacsclient` 探测与原生清单、AI/材料授权最小边界）；测试覆盖清空索引重建一致、备份恢复、扫描/重试/版本竞争、重建切换与旧代号清理、失败保留旧索引及外部适配失败语义。
+
 S4 原型位于 `internal/domain/op`（`Check`/`Compare`/`Plan` 契约）、`internal/domain/task/ops.go`（任务完成）、`internal/domain/relation/ops.go`（关系链接补写）、`internal/app`（单目标 Saved→Live 重试/确认/D94 确认后比较、批量分组部分成功与跨文件报告、D96 版本差异）及 `internal/document`（`memo/applyEdit` UTF-32 换算与在途门控、D91 原版本缓存、未打开文件原子替换、恢复等待）；`internal/transport/lsp` 实现 `document.EditorClient` 发出服务端 `memo/applyEdit` 请求。测试覆盖 D87–D103、D47、D110 的写入闭环、一次性重试、草稿保留与持久化状态。
 
 S3 原型位于 `internal/document`（会话令牌、不可变快照、版本等待/取消、D101 恢复等待、解析缓存、保存事件）与 `internal/transport/lsp`（`memo/documentSession` 下发、文档生命周期接入）；`elisp/memo-eglot-adapter.el` 集中封装 D119 内部接口，`elisp/test/run-adapter-test.sh` 通过模拟 LSP 服务验证立即发送、间接视图全文同步、撤销后全文恢复与 `memo/applyEdit` 校验/回滚。

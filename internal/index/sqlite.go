@@ -107,6 +107,14 @@ var sqliteSchema = []string{
 		range_start INTEGER NOT NULL,
 		range_end INTEGER NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS records (
+		domain TEXT NOT NULL,
+		id TEXT NOT NULL,
+		version INTEGER NOT NULL,
+		content_hash TEXT NOT NULL,
+		data BLOB NOT NULL,
+		PRIMARY KEY(domain, id)
+	)`,
 	`CREATE TABLE IF NOT EXISTS links (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		file_id INTEGER NOT NULL,
@@ -419,7 +427,7 @@ func (s *SQLiteStore) Files(ctx context.Context) ([]model.File, error) {
 }
 
 func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
-	ds := &model.Dataset{Files: []model.File{}, Nodes: []model.Node{}, Links: []model.Link{}}
+	ds := &model.Dataset{Files: []model.File{}, Nodes: []model.Node{}, Links: []model.Link{}, Records: []model.Record{}}
 	files, err := s.Files(ctx)
 	if err != nil {
 		return nil, err
@@ -480,7 +488,24 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 		}
 		ds.Links = append(ds.Links, l)
 	}
-	return ds, lrows.Err()
+	if err := lrows.Err(); err != nil {
+		return nil, err
+	}
+	lrows.Close()
+	rrows, err := s.db.QueryContext(ctx, `SELECT domain, id, version, content_hash, data FROM records ORDER BY domain, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rrows.Close()
+	for rrows.Next() {
+		var rec model.Record
+		if err := rrows.Scan(&rec.Domain, &rec.ID, &rec.Version, &rec.ContentHash, &rec.Data); err != nil {
+			return nil, err
+		}
+		rec.Data = append([]byte(nil), rec.Data...)
+		ds.Records = append(ds.Records, rec)
+	}
+	return ds, rrows.Err()
 }
 
 func (s *SQLiteStore) fillNodeDetails(ctx context.Context, n *model.Node) error {
@@ -580,6 +605,33 @@ func (s *SQLiteStore) fillNodeDetails(ctx context.Context, n *model.Node) error 
 		n.LogEvents = append(n.LogEvents, ev)
 	}
 	return erows.Err()
+}
+
+func (s *SQLiteStore) ApplyRecord(ctx context.Context, rec model.Record) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO records (domain, id, version, content_hash, data)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(domain, id) DO UPDATE SET version = excluded.version, content_hash = excluded.content_hash, data = excluded.data`,
+		rec.Domain, rec.ID, rec.Version, rec.ContentHash, rec.Data)
+	return err
+}
+
+func (s *SQLiteStore) DeleteRecord(ctx context.Context, domain, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM records WHERE domain = ? AND id = ?`, domain, id)
+	return err
+}
+
+func (s *SQLiteStore) GetRecord(ctx context.Context, domain, id string) (model.Record, bool, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT version, content_hash, data FROM records WHERE domain = ? AND id = ?`, domain, id)
+	var rec model.Record
+	rec.Domain, rec.ID = domain, id
+	if err := row.Scan(&rec.Version, &rec.ContentHash, &rec.Data); err != nil {
+		if err == sql.ErrNoRows {
+			return model.Record{}, false, nil
+		}
+		return model.Record{}, false, err
+	}
+	rec.Data = append([]byte(nil), rec.Data...)
+	return rec, true, nil
 }
 
 func (s *SQLiteStore) Close() error {

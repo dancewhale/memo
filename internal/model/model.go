@@ -136,11 +136,21 @@ type Link struct {
 	Range        ByteRange `json:"range"`
 }
 
+// Record is an indexed independent business raw record (D80, D129).
+type Record struct {
+	Domain      string `json:"domain"`
+	ID          string `json:"id"`
+	Version     int64  `json:"version"`
+	ContentHash string `json:"contentHash"`
+	Data        []byte `json:"data"`
+}
+
 // Dataset is a consistent snapshot of the whole index.
 type Dataset struct {
-	Files []File `json:"files"`
-	Nodes []Node `json:"nodes"`
-	Links []Link `json:"links"`
+	Files   []File   `json:"files"`
+	Nodes   []Node   `json:"nodes"`
+	Links   []Link   `json:"links"`
+	Records []Record `json:"records"`
 }
 
 // FileByID finds a file record by internal ID.
@@ -186,7 +196,10 @@ const (
 
 // SourceIssue describes one incomplete source.
 type SourceIssue struct {
-	RealPath string `json:"realPath"`
+	RealPath string `json:"realPath,omitempty"`
+	Kind     string `json:"kind,omitempty"` // "org" or "record"
+	Domain   string `json:"domain,omitempty"`
+	RecordID string `json:"recordId,omitempty"`
 	Status   Status `json:"status"`
 	Reason   string `json:"reason,omitempty"`
 }

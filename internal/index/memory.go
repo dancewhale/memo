@@ -12,10 +12,13 @@ import (
 type MemoryStore struct {
 	mu         sync.RWMutex
 	files      map[string]*memoryFile
+	records    map[recordKey]model.Record
 	nextFileID int64
 	nextNodeID int64
 	nextLinkID int64
 }
+
+type recordKey struct{ domain, id string }
 
 type memoryFile struct {
 	file  model.File
@@ -25,7 +28,7 @@ type memoryFile struct {
 
 // NewMemoryStore creates an empty in-memory index store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{files: make(map[string]*memoryFile)}
+	return &MemoryStore{files: make(map[string]*memoryFile), records: make(map[recordKey]model.Record)}
 }
 
 func (m *MemoryStore) ApplyFile(ctx context.Context, data IndexedFile) (model.File, error) {
@@ -157,7 +160,7 @@ func (m *MemoryStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	ds := &model.Dataset{Files: []model.File{}, Nodes: []model.Node{}, Links: []model.Link{}}
+	ds := &model.Dataset{Files: []model.File{}, Nodes: []model.Node{}, Links: []model.Link{}, Records: []model.Record{}}
 	for _, p := range paths {
 		entry := m.files[p]
 		ds.Files = append(ds.Files, entry.file)
@@ -172,7 +175,60 @@ func (m *MemoryStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 		}
 		ds.Links = append(ds.Links, entry.links...)
 	}
+	for _, rec := range m.sortedRecordsLocked() {
+		rec.Data = append([]byte(nil), rec.Data...)
+		ds.Records = append(ds.Records, rec)
+	}
 	return ds, nil
+}
+
+func (m *MemoryStore) sortedRecordsLocked() []model.Record {
+	out := make([]model.Record, 0, len(m.records))
+	for _, rec := range m.records {
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Domain != out[j].Domain {
+			return out[i].Domain < out[j].Domain
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *MemoryStore) ApplyRecord(ctx context.Context, rec model.Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec.Data = append([]byte(nil), rec.Data...)
+	m.records[recordKey{rec.Domain, rec.ID}] = rec
+	return nil
+}
+
+func (m *MemoryStore) DeleteRecord(ctx context.Context, domain, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.records, recordKey{domain, id})
+	return nil
+}
+
+func (m *MemoryStore) GetRecord(ctx context.Context, domain, id string) (model.Record, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return model.Record{}, false, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.records[recordKey{domain, id}]
+	if !ok {
+		return model.Record{}, false, nil
+	}
+	rec.Data = append([]byte(nil), rec.Data...)
+	return rec, true, nil
 }
 
 func (m *MemoryStore) Close() error { return nil }

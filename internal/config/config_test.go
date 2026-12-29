@@ -7,7 +7,15 @@ import (
 )
 
 func env(m map[string]string) func(string) string {
-	return func(k string) string { return m[k] }
+	return func(k string) string {
+		if v, ok := m[k]; ok {
+			return v
+		}
+		if k == "HOME" {
+			return "/home/test"
+		}
+		return ""
+	}
 }
 
 func TestDefaults(t *testing.T) {
@@ -73,5 +81,46 @@ func TestMissingXDGError(t *testing.T) {
 	}
 	if cfg.RPCSocket != "/tmp/a/memo.sock" {
 		t.Fatalf("unexpected: %+v", cfg)
+	}
+}
+
+func TestDataAndIndexDirPrecedence(t *testing.T) {
+	cfg, err := Load(nil, env(map[string]string{
+		"XDG_RUNTIME_DIR": "/run/user/42",
+		"HOME":            "/home/u",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DataDir != filepath.Join("/home/u", ".local", "share", "memo") {
+		t.Fatalf("data default = %q", cfg.DataDir)
+	}
+	if cfg.IndexDir != filepath.Join("/home/u", ".cache", "memo", "index") {
+		t.Fatalf("index default = %q", cfg.IndexDir)
+	}
+	cfg, err = Load(nil, env(map[string]string{
+		"XDG_RUNTIME_DIR": "/run/user/42",
+		"XDG_DATA_HOME":   "/xdg/data",
+		"XDG_CACHE_HOME":  "/xdg/cache",
+		"MEMO_DATA_DIR":   "/env/data",
+		"MEMO_INDEX_DIR":  "/env/index",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DataDir != "/env/data" || cfg.IndexDir != "/env/index" {
+		t.Fatalf("env override = %q / %q", cfg.DataDir, cfg.IndexDir)
+	}
+	cfg, err = Load([]string{"--data-dir", "/flag/data", "--index-dir", "/flag/index"},
+		env(map[string]string{
+			"XDG_RUNTIME_DIR": "/run/user/42",
+			"MEMO_DATA_DIR":   "/env/data",
+			"MEMO_INDEX_DIR":  "/env/index",
+		}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DataDir != "/flag/data" || cfg.IndexDir != "/flag/index" {
+		t.Fatalf("flag override = %q / %q", cfg.DataDir, cfg.IndexDir)
 	}
 }

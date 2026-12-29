@@ -155,7 +155,7 @@
 
 - **R-DATA-08 · 索引更新、覆盖状态与重建**  
   原始业务数据与派生索引物理隔离，索引可清空并从原始数据重建。原始数据保存成功即可确认，索引异步更新；Org 索引由保存通知/文件监听触发并以启动和定期扫描兜底，独立业务记录由通知触发并定期枚举核对兜底。索引提交按来源校验版本，过期或已删除结果不得发布；全量重建期间继续使用可用旧索引，就绪后整体切换。查询结果按范围返回索引覆盖状态，区分完整、过期、不完整与尚未就绪；索引失败不得阻止原文保存，也不得把空结果解释为没有记录。  
-  *决策*：D77–D83、D85、D86、D129；*验收*：[S5 存储隔离、重建与外部适配](technical/interaction.md#s5-存储隔离重建与外部适配验收d129待实现)、[异步更新](technical/documents.md#异步更新验收d78待实现)、[遗漏更新恢复](technical/documents.md#遗漏更新恢复验收d79待实现)、[独立业务记录恢复](technical/documents.md#独立业务记录恢复验收d80待实现)、[并发更新](technical/documents.md#并发更新验收d81待实现)、[全量重建切换](technical/documents.md#全量重建切换验收d82待实现)、[重建收尾](technical/documents.md#重建收尾验收d83待实现)、[覆盖状态](technical/interaction.md#查询覆盖状态验收d85待实现)、[索引交接](technical/documents.md#索引交接验收d86待实现)。
+  *决策*：D77–D83、D85、D86、D129；*验收*：[S5 存储隔离、重建与外部适配](technical/interaction.md#s5-存储隔离重建与外部适配验收d129原型已实现)、[异步更新](technical/documents.md#异步更新验收d78待实现)、[遗漏更新恢复](technical/documents.md#遗漏更新恢复验收d79待实现)、[独立业务记录恢复](technical/documents.md#独立业务记录恢复验收d80待实现)、[并发更新](technical/documents.md#并发更新验收d81待实现)、[全量重建切换](technical/documents.md#全量重建切换验收d82待实现)、[重建收尾](technical/documents.md#重建收尾验收d83待实现)、[覆盖状态](technical/interaction.md#查询覆盖状态验收d85待实现)、[索引交接](technical/documents.md#索引交接验收d86待实现)。
 
 ### 5.2 任务与项目
 

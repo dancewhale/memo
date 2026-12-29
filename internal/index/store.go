@@ -30,5 +30,9 @@ type Store interface {
 	Files(ctx context.Context) ([]model.File, error)
 	// LoadDataset returns a consistent snapshot ordered deterministically.
 	LoadDataset(ctx context.Context) (*model.Dataset, error)
+	// ApplyRecord stores/replaces one independent business raw record.
+	ApplyRecord(ctx context.Context, rec model.Record) error
+	DeleteRecord(ctx context.Context, domain, id string) error
+	GetRecord(ctx context.Context, domain, id string) (model.Record, bool, error)
 	Close() error
 }

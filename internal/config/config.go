@@ -22,6 +22,8 @@ type Config struct {
 	RPCSocket       string
 	LSPSocket       string
 	MaxMessageBytes int64
+	DataDir         string
+	IndexDir        string
 }
 
 // DefaultPaths returns the default socket paths derived from XDG_RUNTIME_DIR.
@@ -51,6 +53,8 @@ func Load(args []string, getenv func(string) string, stderr io.Writer) (Config, 
 	fs.StringVar(&cfg.RPCSocket, "rpc-socket", "", "Memo RPC Unix socket path")
 	fs.StringVar(&cfg.LSPSocket, "lsp-socket", "", "LSP Unix socket path")
 	fs.Int64Var(&cfg.MaxMessageBytes, "max-message-bytes", 0, "maximum JSON-RPC message size in bytes")
+	fs.StringVar(&cfg.DataDir, "data-dir", "", "raw business data directory")
+	fs.StringVar(&cfg.IndexDir, "index-dir", "", "derived index directory")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -91,6 +95,38 @@ func Load(args []string, getenv func(string) string, stderr io.Writer) (Config, 
 	}
 	if cfg.MaxMessageBytes < 0 {
 		return Config{}, fmt.Errorf("max-message-bytes must be positive")
+	}
+
+	// Raw data root and derived index root (D129): flags > env > XDG defaults.
+	if cfg.DataDir == "" {
+		cfg.DataDir = getenv("MEMO_DATA_DIR")
+	}
+	if cfg.IndexDir == "" {
+		cfg.IndexDir = getenv("MEMO_INDEX_DIR")
+	}
+	if cfg.DataDir == "" {
+		if xdg := getenv("XDG_DATA_HOME"); xdg != "" {
+			cfg.DataDir = filepath.Join(xdg, "memo")
+		} else if home := getenv("HOME"); home != "" {
+			cfg.DataDir = filepath.Join(home, ".local", "share", "memo")
+		} else {
+			return Config{}, errors.New("cannot determine data directory: set MEMO_DATA_DIR or HOME")
+		}
+	}
+	if cfg.IndexDir == "" {
+		if xdg := getenv("XDG_CACHE_HOME"); xdg != "" {
+			cfg.IndexDir = filepath.Join(xdg, "memo", "index")
+		} else if home := getenv("HOME"); home != "" {
+			cfg.IndexDir = filepath.Join(home, ".cache", "memo", "index")
+		} else {
+			return Config{}, errors.New("cannot determine index directory: set MEMO_INDEX_DIR or HOME")
+		}
+	}
+	if !filepath.IsAbs(cfg.DataDir) {
+		return Config{}, fmt.Errorf("data directory must be absolute: %q", cfg.DataDir)
+	}
+	if !filepath.IsAbs(cfg.IndexDir) {
+		return Config{}, fmt.Errorf("index directory must be absolute: %q", cfg.IndexDir)
 	}
 
 	if !filepath.IsAbs(cfg.RPCSocket) {
