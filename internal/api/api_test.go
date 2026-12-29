@@ -184,6 +184,19 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	if len(jResp.Items) != 1 || jResp.Items[0].Node.OrgID != "j-1" || jResp.Items[0].Date.DateString() != "2026-12-20" {
 		t.Fatalf("journals = %+v", jResp)
 	}
+	// Record content prototype.
+	recParams, _ := json.Marshal(map[string]string{"realPath": orgPath, "orgId": "task-1"})
+	recRaw, err := srv.handleRecord(ctx, nil, recParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recResp := recRaw.(RecordResponse)
+	if recResp.Node.OrgID != "task-1" || len(recResp.Record) != 1 || !strings.Contains(recResp.Record[0].Text, "正文") {
+		t.Fatalf("record = %+v", recResp)
+	}
+	if _, err := srv.handleRecord(ctx, nil, json.RawMessage(`{"realPath":"`+orgPath+`","orgId":"missing"}`)); err == nil {
+		t.Fatal("missing node should error")
+	}
 	// Saved search prototype.
 	searchRaw, err := srv.handleSearch(ctx, nil, json.RawMessage(`{"query":"正文"}`))
 	if err != nil {

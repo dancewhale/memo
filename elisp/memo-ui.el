@@ -32,6 +32,7 @@
 (defvar memo-ui-search-buffer "*Memo Search*")
 (defvar memo-ui-diff-buffer "*Memo Diff*")
 (defvar memo-ui-journals-buffer "*Memo Journals*")
+(defvar memo-ui-record-buffer "*Memo Record*")
 
 (defcustom memo-ui-default-worklog-file nil
   "Default file used when adding worklogs from the tasks view."
@@ -96,6 +97,7 @@
 (define-key memo-ui-tasks-mode-map (kbd "C") #'memo-ui-convert-task-at-point)
 (define-key memo-ui-tasks-mode-map (kbd "s") #'memo-ui-set-state)
 (define-key memo-ui-tasks-mode-map (kbd "a") #'memo-ui-add-progress)
+(define-key memo-ui-tasks-mode-map (kbd "v") #'memo-ui-task-record)
 (define-key memo-ui-tasks-mode-map (kbd "d") #'memo-ui-diagnostics)
 (define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
@@ -319,6 +321,9 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-record-mode)
+    (let ((a memo-ui--record-args))
+      (memo-ui--refresh-record (current-buffer) (plist-get a :realPath) (plist-get a :orgId))))
    ((derived-mode-p 'memo-ui-journals-mode)
     (memo-ui--refresh-journals (current-buffer) memo-ui--journals-filter))
    ((derived-mode-p 'memo-ui-diff-mode)
@@ -866,6 +871,88 @@ the buffer after insertion."
         (insert body "\n")))
     (save-buffer)
     id))
+
+;;; Record content view (D56–D58, D67)
+
+(define-derived-mode memo-ui-record-mode special-mode "Memo-Record"
+  "Major mode for a node's Direct/Record content view.")
+
+(define-key memo-ui-record-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-record-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--record-args nil)
+
+(defun memo-ui--render-record (resp args &optional buffer)
+  "Render record content RESP and ARGS into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-record-buffer)))
+         (node (plist-get resp :node))
+         (excluded (append (plist-get resp :excluded) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-record-mode)
+        (memo-ui-record-mode))
+      (setq memo-ui--record-args args)
+      (setq header-line-format
+            (format "record for %s (%s) source=%s"
+                    (or (plist-get node :title) "")
+                    (or (plist-get node :orgId) "")
+                    (or (plist-get resp :source) "")))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "%s [%s] (%s)\n"
+                        (or (plist-get node :title) "")
+                        (or (plist-get node :kind) "")
+                        (or (plist-get node :orgId) "")))
+        (insert "\n--- Record ---\n")
+        (dolist (frag (append (plist-get resp :record) nil))
+          (insert (or (plist-get frag :text) ""))
+          (unless (bolp) (insert "\n")))
+        (when excluded
+          (insert "\n--- Excluded ---\n")
+          (dolist (ex excluded)
+            (insert (format "- %s: %s (%s)\n"
+                            (or (plist-get ex :kind) "")
+                            (or (plist-get ex :title) "")
+                            (or (plist-get ex :orgId) "")))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-record (&optional buffer real-path org-id)
+  "Refresh record view for ORG-ID in REAL-PATH."
+  (let* ((resp (memo-rpc-record real-path org-id))
+         (args (list :realPath real-path :orgId org-id))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-record-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-record-buffer)))))
+    (memo-ui--render-record resp args buf)
+    resp))
+
+(defun memo-ui-record (real-path org-id)
+  "Show Direct/Record/Subtree content for ORG-ID in REAL-PATH."
+  (interactive
+   (list (or (and (derived-mode-p 'org-mode) buffer-file-name)
+             (read-file-name "Org file: "))
+         (or (and (derived-mode-p 'org-mode) (org-entry-get nil "ID"))
+             (read-string "Org ID: "))))
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-record-buffer)))
+    (memo-ui--refresh-record buf real-path org-id)
+    (pop-to-buffer buf)
+    (memo-ui--record-result)))
+
+(defun memo-ui--record-result ()
+  "Return last record response from the record buffer."
+  (with-current-buffer memo-ui-record-buffer
+    memo-ui--record-args))
+
+(defun memo-ui-task-record ()
+  "Show the Record content for the task at point in the tasks view."
+  (interactive)
+  (let* ((task (memo-ui--task-at-point))
+         (node (and task (plist-get task :node)))
+         (file (and task (plist-get task :file)))
+         (id (and node (plist-get node :orgId))))
+    (unless (and id file) (user-error "No task on this line"))
+    (memo-ui-record (plist-get file :realPath) id)))
 
 ;;; Timeline view
 

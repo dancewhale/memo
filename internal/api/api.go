@@ -15,6 +15,7 @@ import (
 	"memo/internal/adapter"
 	"memo/internal/app"
 	"memo/internal/document"
+	"memo/internal/domain/content"
 	"memo/internal/domain/journal"
 	"memo/internal/domain/outline"
 	"memo/internal/domain/relation"
@@ -24,6 +25,7 @@ import (
 	"memo/internal/index"
 	"memo/internal/jsonrpc"
 	"memo/internal/model"
+	"memo/internal/org"
 	"memo/internal/storage/raw"
 	"memo/internal/transport/rpc"
 )
@@ -77,6 +79,7 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/query/relations", s.handleRelations)
 	r.Register("memo/query/search", s.handleSearch)
 	r.Register("memo/query/journals", s.handleJournals)
+	r.Register("memo/query/record", s.handleRecord)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -308,6 +311,81 @@ func (s *Server) handleJournals(ctx context.Context, conn *jsonrpc.Conn, params 
 	return JournalsResponse{Items: items, Coverage: cov}, nil
 }
 
+// RecordFragment is one contiguous text fragment of a Record.
+type RecordFragment struct {
+	Range contentByteRange `json:"range"`
+	Text  string           `json:"text"`
+}
+
+type contentByteRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+// RecordResponse is the prototype record content query result.
+type RecordResponse struct {
+	Node     model.Node               `json:"node"`
+	Direct   contentByteRange         `json:"direct"`
+	Record   []RecordFragment         `json:"record"`
+	Subtree  contentByteRange         `json:"subtree"`
+	Excluded []content.ExcludedRecord `json:"excluded,omitempty"`
+	Source   string                   `json:"source"` // saved
+}
+
+func (s *Server) handleRecord(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		RealPath string `json:"realPath"`
+		OrgID    string `json:"orgId"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	if p.RealPath == "" || p.OrgID == "" {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "realPath and orgId are required", nil)
+	}
+	data, err := os.ReadFile(p.RealPath)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	doc, err := org.Parse(p.RealPath, data)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	seq := -1
+	for i := range doc.Nodes {
+		if doc.Nodes[i].OrgID == p.OrgID {
+			if seq >= 0 {
+				return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "ambiguous orgId", nil)
+			}
+			seq = i
+		}
+	}
+	if seq < 0 {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "node not found", nil)
+	}
+	res, err := content.ComputeRange(doc, seq)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	out := RecordResponse{
+		Node:     orgNodeToModel(doc.Nodes[seq], doc.ContentHash),
+		Direct:   contentByteRange{Start: res.Direct.Start, End: res.Direct.End},
+		Subtree:  contentByteRange{Start: res.Subtree.Start, End: res.Subtree.End},
+		Excluded: res.Excluded,
+		Source:   "saved",
+	}
+	for _, r := range res.Record {
+		out.Record = append(out.Record, RecordFragment{
+			Range: contentByteRange{Start: r.Start, End: r.End},
+			Text:  string(doc.Content[r.Start:r.End]),
+		})
+	}
+	if out.Record == nil {
+		out.Record = []RecordFragment{}
+	}
+	return out, nil
+}
+
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
 	var bind app.Bind
 	if err := decodeParams(params, &bind); err != nil {
@@ -452,5 +530,20 @@ func (s *Server) RunSync(ctx context.Context, scanInterval, reconcileInterval ti
 		case <-reconcileTicker.C:
 			triggerOrRun(s.syncRawDomains)
 		}
+	}
+}
+
+func orgNodeToModel(n org.Node, hash string) model.Node {
+	props := make([]model.Property, 0, len(n.Properties))
+	for _, p := range n.Properties {
+		props = append(props, model.Property{Key: p.Key, Value: p.Value})
+	}
+	return model.Node{
+		Seq: n.Seq, ParentSeq: n.ParentSeq, ChildSeqs: n.ChildSeqs, Level: n.Level,
+		Title: n.Title, TodoKeyword: n.TodoKeyword, Priority: n.Priority,
+		Kind: n.Kind, OrgID: n.OrgID, Tags: n.Tags, Properties: props,
+		HeadingRange:    model.ByteRange{Start: n.HeadingRange.Start, End: n.HeadingRange.End},
+		SubtreeRange:    model.ByteRange{Start: n.SubtreeRange.Start, End: n.SubtreeRange.End},
+		DirectBodyRange: model.ByteRange{Start: n.DirectBodyRange.Start, End: n.DirectBodyRange.End},
 	}
 }

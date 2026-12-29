@@ -278,6 +278,11 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
   (memo-rpc-request 'memo/query/coverage
                     (when scope (list :scope (vconcat scope)))))
 
+(defun memo-rpc-record (real-path org-id)
+  "Read Direct/Record/Subtree content for ORG-ID in REAL-PATH (prototype)."
+  (memo-rpc-request 'memo/query/record
+                    (list :realPath real-path :orgId org-id)))
+
 (defun memo-rpc-journals (&optional filter-plist)
   "Query personal journals with optional FILTER-PLIST."
   (memo-rpc-request 'memo/query/journals filter-plist))

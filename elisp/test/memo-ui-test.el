@@ -338,6 +338,23 @@
     (check (string-match-p "conflict-1" (buffer-string)) "diagnostic org id shown")
     (check (string-match-p "diagnostics: 1" header-line-format) "diagnostics header count"))
 
+  ;; Record content view shows Record fragments.
+  (memo-ui-record org-file "log-1")
+  (with-current-buffer memo-ui-record-buffer
+    (check (derived-mode-p 'memo-ui-record-mode) "record mode")
+    (check (string-match-p "实验日志" (buffer-string)) "record title rendered")
+    (check (string-match-p "日志正文" (buffer-string)) "record body rendered")
+    (check (string-match-p "record for" header-line-format) "record header"))
+  ;; From tasks view: show record for task-1.
+  (memo-ui--refresh-tasks memo-ui-tasks-buffer)
+  (with-current-buffer memo-ui-tasks-buffer
+    (goto-char (point-min))
+    (search-forward "搜索服务")
+    (memo-ui-task-record))
+  (with-current-buffer memo-ui-record-buffer
+    (check (string-match-p "搜索服务" (buffer-string)) "task record title")
+    (check (string-match-p "正文" (buffer-string)) "task record body"))
+
   ;; Project tree view shows nested converted project and tasks.
   (memo-ui-projects)
   (with-current-buffer memo-ui-projects-buffer
