@@ -146,6 +146,10 @@ func NewSQLiteStore(ctx context.Context, dsn string) (*SQLiteStore, error) {
 	}
 	// The index is rebuildable derived data; NORMAL synchronous reduces fsync
 	// cost for per-file commits while keeping crash consistency (D129).
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("set journal mode: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, `PRAGMA synchronous=NORMAL`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("set pragma: %w", err)

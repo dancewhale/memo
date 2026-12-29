@@ -233,6 +233,15 @@ func validGenID(id string) bool {
 	return true
 }
 
+func removeSQLiteFiles(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+	_ = os.Remove(path + "-wal")
+	_ = os.Remove(path + "-shm")
+}
+
 func (m *Manager) dbPath(id string) string {
 	return filepath.Join(m.opts.IndexDir, fmt.Sprintf("index-%s.sqlite", id))
 }
@@ -531,7 +540,7 @@ func (m *Manager) Rebuild(ctx context.Context, orgPaths []string, rawDomains []s
 			// Remove any queued work only targeting this gen (shared queue is
 			// harmless; active may still need it).
 			gen.store.Close()
-			os.Remove(gen.dbPath)
+			removeSQLiteFiles(gen.dbPath)
 			os.Remove(gen.metaPath)
 			m.broadcastRebuildLocked()
 		}
@@ -604,7 +613,7 @@ func (m *Manager) retireLocked(gen *generation) {
 	delete(m.gens, gen.id)
 	delete(m.indexed, gen.id)
 	if gen.dbPath != "" {
-		_ = os.Remove(gen.dbPath)
+		removeSQLiteFiles(gen.dbPath)
 	}
 	if gen.metaPath != "" {
 		_ = os.Remove(gen.metaPath)
@@ -1182,7 +1191,7 @@ func (m *Manager) Close() error {
 			gen.store = nil
 		}
 		if gen.retired {
-			_ = os.Remove(gen.dbPath)
+			removeSQLiteFiles(gen.dbPath)
 			_ = os.Remove(gen.metaPath)
 		}
 		delete(m.gens, id)
