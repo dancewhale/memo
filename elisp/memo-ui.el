@@ -26,11 +26,18 @@
 (defvar memo-ui-coverage-buffer "*Memo Coverage*")
 (defvar memo-ui-candidates-buffer "*Memo Candidates*")
 (defvar memo-ui-relations-buffer "*Memo Relations*")
+(defvar memo-ui-projects-buffer "*Memo Projects*")
+
+(defcustom memo-ui-timeline-page-size 50
+  "Number of timeline entries per page."
+  :type 'integer :group 'memo)
 
 (defvar-local memo-ui--tasks nil "Hash orgId -> task plist.")
 (defvar-local memo-ui--candidates nil "Hash key -> candidate info plist.")
 (defvar-local memo-ui--tasks-filter nil "Tasks view filter plist.")
 (defvar-local memo-ui--timeline-filter nil)
+(defvar-local memo-ui--timeline-page 1)
+(defvar-local memo-ui--timeline-resp nil)
 
 (defun memo-ui--ensure-connected ()
   "Ensure Memo RPC is ready, connecting if needed."
@@ -296,6 +303,7 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-projects-mode) (memo-ui--refresh-projects (current-buffer)))
    ((derived-mode-p 'memo-ui-relations-mode)
     (let ((p memo-ui--relations-params))
       (memo-ui--refresh-relations (current-buffer)
@@ -573,6 +581,8 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
   (setq-local header-line-format nil))
 
 (define-key memo-ui-timeline-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-timeline-mode-map (kbd "n") #'memo-ui-timeline-next-page)
+(define-key memo-ui-timeline-mode-map (kbd "p") #'memo-ui-timeline-prev-page)
 (define-key memo-ui-timeline-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-timeline-mode-map (kbd "q") #'quit-window)
 
@@ -601,26 +611,66 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                       (if (plist-get ce :synthetic) " [CLOSED]" ""))
               file title)))))
 
-(defun memo-ui--render-timeline (resp filter &optional buffer)
+(defun memo-ui--render-timeline (resp filter &optional buffer reset-page)
   "Render timeline RESP with FILTER into BUFFER."
-  (let ((buf (or buffer (get-buffer-create memo-ui-timeline-buffer))))
+  (let* ((buf (or buffer (get-buffer-create memo-ui-timeline-buffer)))
+         (entries (append (plist-get resp :entries) nil)))
     (with-current-buffer buf
       (unless (derived-mode-p 'memo-ui-timeline-mode)
         (memo-ui-timeline-mode))
-      (setq memo-ui--timeline-filter filter)
-      (setq header-line-format (memo-ui--filter-summary filter))
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert (format "Coverage: %s\n" (memo-ui--coverage-text (plist-get resp :coverage))))
-        (dolist (entry (append (plist-get resp :entries) nil))
-          (pcase-let* ((`(,line ,file ,title) (memo-ui--timeline-line entry))
-                       (start (point)))
-            (insert line "\n")
-            (put-text-property start (point) 'memo-ui-file file)
-            (put-text-property start (point) 'memo-ui-title title)
-            (put-text-property start (point) 'memo-ui-entry entry)))
-        (goto-char (point-min))))
+      (setq memo-ui--timeline-filter filter
+            memo-ui--timeline-resp resp)
+      (when reset-page
+        (setq memo-ui--timeline-page 1))
+      (let* ((page-size (max 1 memo-ui-timeline-page-size))
+             (total (length entries))
+             (pages (max 1 (ceiling total page-size)))
+             (page (min (max 1 memo-ui--timeline-page) pages)))
+        (setq memo-ui--timeline-page page
+              header-line-format
+              (format "%s | page %d/%d"
+                      (memo-ui--filter-summary filter) page pages))
+        (let ((slice (cl-subseq entries
+                                (* (1- page) page-size)
+                                (min total (* page page-size)))))
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert (format "Coverage: %s\n" (memo-ui--coverage-text (plist-get resp :coverage))))
+            (dolist (entry slice)
+              (pcase-let* ((`(,line ,file ,title) (memo-ui--timeline-line entry))
+                           (start (point)))
+                (insert line "\n")
+                (put-text-property start (point) 'memo-ui-file file)
+                (put-text-property start (point) 'memo-ui-title title)
+                (put-text-property start (point) 'memo-ui-entry entry)))
+            (goto-char (point-min))))))
     buf))
+
+(defun memo-ui--rerender-timeline-at-page (page)
+  "Re-render stored timeline response at PAGE."
+  (when memo-ui--timeline-resp
+    (setq memo-ui--timeline-page page)
+    (memo-ui--render-timeline memo-ui--timeline-resp memo-ui--timeline-filter
+                              (current-buffer) nil)
+    (goto-char (point-min))))
+
+(defun memo-ui-timeline-next-page ()
+  "Show the next page of timeline entries."
+  (interactive)
+  (when memo-ui--timeline-resp
+    (let* ((total (length (append (plist-get memo-ui--timeline-resp :entries) nil)))
+           (pages (max 1 (ceiling total (max 1 memo-ui-timeline-page-size)))))
+      (if (< memo-ui--timeline-page pages)
+          (memo-ui--rerender-timeline-at-page (1+ memo-ui--timeline-page))
+        (message "Memo: last page")))))
+
+(defun memo-ui-timeline-prev-page ()
+  "Show the previous page of timeline entries."
+  (interactive)
+  (when memo-ui--timeline-resp
+    (if (> memo-ui--timeline-page 1)
+        (memo-ui--rerender-timeline-at-page (1- memo-ui--timeline-page))
+      (message "Memo: first page"))))
 
 (defun memo-ui--refresh-timeline (&optional buffer filter)
   "Refresh timeline FILTER into BUFFER."
@@ -628,7 +678,7 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
          (buf (or buffer (if (derived-mode-p 'memo-ui-timeline-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-timeline-buffer)))))
-    (memo-ui--render-timeline resp filter buf)
+    (memo-ui--render-timeline resp filter buf t)
     resp))
 
 (defun memo-ui-timeline (&optional filter)
@@ -725,6 +775,88 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
   (let* ((resp (memo-rpc-coverage scope))
          (buf (get-buffer-create memo-ui-coverage-buffer)))
     (memo-ui--render-coverage resp buf)
+    (pop-to-buffer buf)))
+
+;;; Projects view
+
+(define-derived-mode memo-ui-projects-mode special-mode "Memo-Projects"
+  "Major mode for the Memo project tree view.")
+
+(define-key memo-ui-projects-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-projects-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-projects-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--insert-task-tree (task-tree depth)
+  "Insert TASK-TREE at DEPTH into current buffer."
+  (if (null task-tree)
+      nil
+    (let* ((task (plist-get task-tree :task))
+           (node (plist-get task :node))
+           (file (plist-get task :file))
+           (indent (make-string (* 2 depth) ?\s))
+           (start (point)))
+      (insert (format "%s- %s %s (%s)\n"
+                      indent
+                      (or (plist-get node :todoKeyword) "")
+                      (or (plist-get node :title) "")
+                      (or (plist-get node :orgId) "")))
+      (put-text-property start (point) 'memo-ui-file (plist-get file :realPath))
+      (put-text-property start (point) 'memo-ui-title (plist-get node :title))
+      (dolist (child (append (plist-get task-tree :children) nil))
+        (memo-ui--insert-task-tree child (1+ depth))))))
+
+(defun memo-ui--insert-project-tree (tree depth)
+  "Insert project TREE at DEPTH."
+  (if (null tree)
+      nil
+    (let* ((proj (plist-get tree :project))
+           (node (plist-get proj :node))
+           (file (plist-get proj :file))
+           (indent (make-string (* 2 depth) ?\s))
+           (start (point)))
+      (insert (format "%sProject: %s (%s)\n"
+                      indent
+                      (or (plist-get node :title) "")
+                      (or (plist-get node :orgId) "")))
+      (put-text-property start (point) 'memo-ui-file (plist-get file :realPath))
+      (put-text-property start (point) 'memo-ui-title (plist-get node :title))
+      (dolist (task (append (plist-get tree :tasks) nil))
+        (memo-ui--insert-task-tree task (1+ depth)))
+      (dolist (sub (append (plist-get tree :subprojects) nil))
+        (memo-ui--insert-project-tree sub (1+ depth))))))
+
+(defun memo-ui--render-projects (resp &optional buffer)
+  "Render projects response RESP into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-projects-buffer)))
+         (trees (append (plist-get resp :projectTrees) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-projects-mode)
+        (memo-ui-projects-mode))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "Coverage: %s\n" (memo-ui--coverage-text (plist-get resp :coverage))))
+        (if (null trees)
+            (insert "No formal projects.\n")
+          (dolist (tree trees)
+            (memo-ui--insert-project-tree tree 0)))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-projects (&optional buffer)
+  "Refresh the projects view in BUFFER."
+  (let* ((resp (memo-rpc-tasks))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-projects-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-projects-buffer)))))
+    (memo-ui--render-projects resp buf)
+    resp))
+
+(defun memo-ui-projects ()
+  "Open the Memo project tree view."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-projects-buffer)))
+    (memo-ui--refresh-projects buf)
     (pop-to-buffer buf)))
 
 ;;; Relations view

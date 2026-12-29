@@ -91,6 +91,34 @@
     (check (= (length (append (plist-get resp :entries) nil)) 0) "unknown project yields no entries")
     (with-current-buffer memo-ui-timeline-buffer
       (check (not (string-match-p "\\[worklog\\]" (buffer-string))) "filtered view hides worklog")))
+  ;; Timeline pagination with a stubbed large response.
+  (let* ((entry '(:kind "completion"
+                  :date (:hasDate t :year 2026 :month 12 :day 20 :source "state-history")
+                  :completion (:taskOrgId "t1" :synthetic nil
+                               :node (:title "分页任务")
+                               :file (:realPath "/tmp/f.org"))))
+         (entries (vconcat (make-list 120 entry)))
+         (buf (generate-new-buffer " *memo-tl-page*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'memo-rpc-timeline)
+                   (lambda (&optional _filter)
+                     (list :coverage (list :state "complete") :entries entries)))
+                  (memo-ui-timeline-page-size 50))
+          (memo-ui--refresh-timeline buf nil)
+          (with-current-buffer buf
+            (check (string-match-p "page 1/3" header-line-format) "timeline page 1/3")
+            (check (= (how-many "\\[completion\\]") 50) "page 1 has 50 entries")
+            (memo-ui-timeline-next-page)
+            (check (string-match-p "page 2/3" header-line-format) "timeline page 2/3")
+            (check (= (how-many "\\[completion\\]") 50) "page 2 has 50 entries")
+            (memo-ui-timeline-next-page)
+            (check (string-match-p "page 3/3" header-line-format) "timeline page 3/3")
+            (check (= (how-many "\\[completion\\]") 20) "last page has 20 entries")
+            (memo-ui-timeline-next-page)
+            (check (string-match-p "page 3/3" header-line-format) "next stays on last page")
+            (memo-ui-timeline-prev-page)
+            (check (string-match-p "page 2/3" header-line-format) "previous goes to 2/3")))
+      (kill-buffer buf)))
   ;; Coverage detail view.
   (memo-ui-coverage)
   (with-current-buffer memo-ui-coverage-buffer
@@ -183,6 +211,14 @@
                                       (equal (plist-get (plist-get p :node) :orgId) "task-3"))
                                     (append (plist-get resp :projects) nil)))))
          "converted project appears in project query")
+
+  ;; Project tree view shows nested converted project and tasks.
+  (memo-ui-projects)
+  (with-current-buffer memo-ui-projects-buffer
+    (check (derived-mode-p 'memo-ui-projects-mode) "projects mode")
+    (check (string-match-p "Project: 项目一" (buffer-string)) "root project rendered")
+    (check (string-match-p "Project: 第三个任务" (buffer-string)) "converted subproject rendered")
+    (check (string-match-p "- DONE 搜索服务" (buffer-string)) "task state rendered in tree"))
 
   ;; Confirmation flow: accept sends a live confirm request with updated preconditions.
   (let ((calls nil)
