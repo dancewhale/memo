@@ -32,6 +32,10 @@
 (defvar memo-ui-search-buffer "*Memo Search*")
 (defvar memo-ui-diff-buffer "*Memo Diff*")
 
+(defcustom memo-ui-default-worklog-file nil
+  "Default file used when adding worklogs from the tasks view."
+  :type '(choice (const nil) file) :group 'memo)
+
 (defcustom memo-ui-timeline-page-size 50
   "Number of timeline entries per page."
   :type 'integer :group 'memo)
@@ -90,6 +94,7 @@
 (define-key memo-ui-tasks-mode-map (kbd "c") #'memo-ui-complete-task)
 (define-key memo-ui-tasks-mode-map (kbd "C") #'memo-ui-convert-task-at-point)
 (define-key memo-ui-tasks-mode-map (kbd "s") #'memo-ui-set-state)
+(define-key memo-ui-tasks-mode-map (kbd "a") #'memo-ui-add-progress)
 (define-key memo-ui-tasks-mode-map (kbd "d") #'memo-ui-diagnostics)
 (define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
@@ -598,6 +603,34 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                       :savedHash (memo-ui--file-hash file)
                       :preconditions (list :expectedState state))))
       (memo-ui--send-bind bind))))
+
+(defun memo-ui-add-progress-for-task (target-org-id file title &optional body)
+  "Add a worklog for TARGET-ORG-ID in FILE and return the new Org ID."
+  (unless (and (stringp file) (not (string-empty-p file)))
+    (user-error "Worklog file is required"))
+  (let ((buf (find-file-noselect file t)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'org-mode)
+        (org-mode))
+      (memo-ui-add-worklog target-org-id title body))))
+
+(defun memo-ui-add-progress (target-org-id file title &optional body)
+  "Add a worklog for the task at point in the tasks view (prototype)."
+  (interactive
+   (let* ((task (memo-ui--task-at-point))
+          (id (and task (plist-get (plist-get task :node) :orgId))))
+     (unless id (user-error "No task on this line"))
+     (list id
+           (read-file-name "Worklog file: " nil nil t
+                           (or memo-ui-default-worklog-file
+                               (plist-get (plist-get task :file) :realPath)))
+           (read-string "Title: ")
+           (read-string "Body (optional): "))))
+  (unless (and target-org-id (not (string-empty-p target-org-id)))
+    (user-error "Target task Org ID is required"))
+  (let ((id (memo-ui-add-progress-for-task target-org-id file title body)))
+    (message "Memo: added worklog %s for %s" id target-org-id)
+    id))
 
 (defun memo-ui-set-state (state)
   "Set the task at point in the tasks view to org state STATE (D131 prototype)."

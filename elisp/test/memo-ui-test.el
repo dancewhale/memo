@@ -75,6 +75,23 @@
                                     (append (plist-get resp :tasks) nil)))))
          "index reflects new task state")
 
+  ;; Add progress for a task from the tasks view (target association).
+  (let ((wid (memo-ui-add-progress-for-task "task-5" org-file "任务五进度" "针对任务五的进度")))
+    (check (and (stringp wid) (> (length wid) 0)) "task progress worklog created")
+    (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+      (check (string-match-p "\\* 任务五进度" content) "task progress heading written")
+      (check (string-match-p ":TARGET_ID: task-5" content) "task progress target written"))
+    (check (wait-until 5 (lambda ()
+                           (let ((resp (memo-rpc-timeline nil)))
+                             (cl-some (lambda (e)
+                                        (let ((wl (plist-get e :worklog)))
+                                          (and wl
+                                               (equal (plist-get (plist-get wl :node) :title) "任务五进度")
+                                               (equal (plist-get wl :ownerKind) "task")
+                                               (equal (plist-get wl :ownerOrgId) "task-5"))))
+                                      (append (plist-get resp :entries) nil)))))
+           "task progress appears in timeline with task owner"))
+
   ;; Add a worklog entry via Emacs command and verify index/timeline update.
   (let (new-id)
     (with-current-buffer (find-file-noselect org-file t)
