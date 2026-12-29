@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 
+	"memo/internal/document"
 	"memo/internal/jsonrpc"
 )
 
@@ -33,27 +34,21 @@ type Range struct {
 // Options configures the LSP server.
 type Options struct {
 	MaxMessageBytes int64
-}
-
-// Document is the minimal per-connection document state tracked in S1.
-type Document struct {
-	URI     string
-	Version int
-	Text    string
-	Open    bool
-	Saved   bool
+	// Document is the document service shared with Memo RPC handlers. If nil,
+	// the server creates a standalone service.
+	Document *document.Service
 }
 
 type connState struct {
 	mu          sync.Mutex
 	initialized bool
 	shutdown    bool
-	docs        map[string]*Document
 }
 
 // Server accepts LSP connections over a Unix socket listener.
 type Server struct {
 	maxMessageBytes int64
+	docs            *document.Service
 
 	mu     sync.Mutex
 	conns  map[uint64]*jsonrpc.Conn
@@ -68,12 +63,20 @@ func NewServer(opts Options) *Server {
 	if maxSize <= 0 {
 		maxSize = jsonrpc.DefaultMaxMessageBytes
 	}
+	docs := opts.Document
+	if docs == nil {
+		docs = document.NewService()
+	}
 	return &Server{
 		maxMessageBytes: maxSize,
+		docs:            docs,
 		conns:           make(map[uint64]*jsonrpc.Conn),
 		states:          make(map[uint64]*connState),
 	}
 }
+
+// DocumentService returns the document service used by this server.
+func (s *Server) DocumentService() *document.Service { return s.docs }
 
 // Serve accepts connections until the listener is closed or the server shuts
 // down.
@@ -102,7 +105,7 @@ func (s *Server) serveConn(rwc net.Conn) {
 	}
 	s.nextID++
 	id := s.nextID
-	state := &connState{docs: make(map[string]*Document)}
+	state := &connState{}
 	s.states[id] = state
 	s.mu.Unlock()
 
@@ -121,6 +124,7 @@ func (s *Server) serveConn(rwc net.Conn) {
 
 	go func() {
 		<-conn.Done()
+		s.docs.CloseConnection(document.ConnID(id))
 		s.mu.Lock()
 		delete(s.conns, id)
 		delete(s.states, id)
@@ -147,23 +151,6 @@ func (s *Server) Close() error {
 		c.Close()
 	}
 	return nil
-}
-
-// documentState returns a copy of a connection's document state, for tests.
-func (s *Server) documentState(connID uint64, uri string) (Document, bool) {
-	s.mu.Lock()
-	st := s.states[connID]
-	s.mu.Unlock()
-	if st == nil {
-		return Document{}, false
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	doc, ok := st.docs[uri]
-	if !ok {
-		return Document{}, false
-	}
-	return *doc, true
 }
 
 type connHandler struct {
@@ -193,13 +180,13 @@ func (h *connHandler) HandleNotification(ctx context.Context, conn *jsonrpc.Conn
 		// exit only closes the current connection.
 		conn.Close()
 	case "textDocument/didOpen":
-		h.didOpen(params)
+		h.didOpen(conn, params)
 	case "textDocument/didChange":
-		h.didChange(params)
+		h.didChange(conn, params)
 	case "textDocument/didSave":
-		h.didSave(params)
+		h.didSave(conn, params)
 	case "textDocument/didClose":
-		h.didClose(params)
+		h.didClose(conn, params)
 	}
 }
 
@@ -229,7 +216,7 @@ func (h *connHandler) initialize(params json.RawMessage) (interface{}, error) {
 	}, nil
 }
 
-func (h *connHandler) didOpen(params json.RawMessage) {
+func (h *connHandler) didOpen(conn *jsonrpc.Conn, params json.RawMessage) {
 	var p struct {
 		TextDocument struct {
 			URI     string `json:"uri"`
@@ -240,17 +227,17 @@ func (h *connHandler) didOpen(params json.RawMessage) {
 	if err := json.Unmarshal(params, &p); err != nil || p.TextDocument.URI == "" {
 		return
 	}
-	h.state.mu.Lock()
-	defer h.state.mu.Unlock()
-	h.state.docs[p.TextDocument.URI] = &Document{
-		URI:     p.TextDocument.URI,
-		Version: p.TextDocument.Version,
-		Text:    p.TextDocument.Text,
-		Open:    true,
+	token, err := h.srv.docs.Open(document.ConnID(conn.ID()), p.TextDocument.URI, p.TextDocument.Version, p.TextDocument.Text)
+	if err != nil {
+		return
 	}
+	_ = conn.Notify("memo/documentSession", map[string]interface{}{
+		"textDocument": map[string]string{"uri": p.TextDocument.URI},
+		"session":      string(token),
+	})
 }
 
-func (h *connHandler) didChange(params json.RawMessage) {
+func (h *connHandler) didChange(conn *jsonrpc.Conn, params json.RawMessage) {
 	var p struct {
 		TextDocument struct {
 			URI     string `json:"uri"`
@@ -264,51 +251,21 @@ func (h *connHandler) didChange(params json.RawMessage) {
 	if err := json.Unmarshal(params, &p); err != nil || p.TextDocument.URI == "" {
 		return
 	}
-	h.state.mu.Lock()
-	defer h.state.mu.Unlock()
-	doc, ok := h.state.docs[p.TextDocument.URI]
-	if !ok {
-		return
-	}
-	// Versions must strictly increase; stale or duplicate updates are ignored.
-	if p.TextDocument.Version <= doc.Version {
-		return
-	}
-	text := doc.Text
+	changes := make([]document.ContentChange, 0, len(p.ContentChanges))
 	for _, ch := range p.ContentChanges {
-		next, ok := applyContentChange(text, ch.Range, ch.Text)
-		if !ok {
-			return
+		var rng *document.Range
+		if ch.Range != nil {
+			rng = &document.Range{
+				Start: document.Position{Line: ch.Range.Start.Line, Character: ch.Range.Start.Character},
+				End:   document.Position{Line: ch.Range.End.Line, Character: ch.Range.End.Character},
+			}
 		}
-		text = next
+		changes = append(changes, document.ContentChange{Range: rng, Text: ch.Text})
 	}
-	doc.Text = text
-	doc.Version = p.TextDocument.Version
+	_ = h.srv.docs.Change(document.ConnID(conn.ID()), p.TextDocument.URI, p.TextDocument.Version, changes)
 }
 
-func (h *connHandler) didSave(params json.RawMessage) {
-	var p struct {
-		TextDocument struct {
-			URI string `json:"uri"`
-		} `json:"textDocument"`
-		Text *string `json:"text"`
-	}
-	if err := json.Unmarshal(params, &p); err != nil || p.TextDocument.URI == "" {
-		return
-	}
-	h.state.mu.Lock()
-	defer h.state.mu.Unlock()
-	doc, ok := h.state.docs[p.TextDocument.URI]
-	if !ok {
-		return
-	}
-	if p.Text != nil {
-		doc.Text = *p.Text
-	}
-	doc.Saved = true
-}
-
-func (h *connHandler) didClose(params json.RawMessage) {
+func (h *connHandler) didSave(conn *jsonrpc.Conn, params json.RawMessage) {
 	var p struct {
 		TextDocument struct {
 			URI string `json:"uri"`
@@ -317,9 +274,19 @@ func (h *connHandler) didClose(params json.RawMessage) {
 	if err := json.Unmarshal(params, &p); err != nil || p.TextDocument.URI == "" {
 		return
 	}
-	h.state.mu.Lock()
-	defer h.state.mu.Unlock()
-	delete(h.state.docs, p.TextDocument.URI)
+	_ = h.srv.docs.NotifySaved(document.ConnID(conn.ID()), p.TextDocument.URI, "lsp:didSave")
+}
+
+func (h *connHandler) didClose(conn *jsonrpc.Conn, params json.RawMessage) {
+	var p struct {
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.TextDocument.URI == "" {
+		return
+	}
+	_ = h.srv.docs.Close(document.ConnID(conn.ID()), p.TextDocument.URI)
 }
 
 // applyContentChange applies one LSP content change using UTF-32 code-point

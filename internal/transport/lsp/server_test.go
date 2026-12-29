@@ -11,12 +11,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"memo/internal/document"
 )
 
 type testClient struct {
 	t    *testing.T
 	conn net.Conn
 	r    *bufio.Reader
+
+	notifications []serverNotification
+}
+
+type serverNotification struct {
+	Method string
+	Params json.RawMessage
 }
 
 func startLSPServer(t *testing.T, opts Options) (*Server, string, func()) {
@@ -89,7 +98,7 @@ type testResponse struct {
 	} `json:"error"`
 }
 
-func (c *testClient) read() testResponse {
+func (c *testClient) readMessage() (testResponse, serverNotification, bool) {
 	c.t.Helper()
 	_ = c.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	length := -1
@@ -114,17 +123,79 @@ func (c *testClient) read() testResponse {
 	if _, err := io.ReadFull(c.r, buf); err != nil {
 		c.t.Fatal(err)
 	}
+	var probe struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(buf, &probe); err != nil {
+		c.t.Fatalf("unmarshal %q: %v", buf, err)
+	}
+	if probe.Method != "" {
+		return testResponse{}, serverNotification{Method: probe.Method, Params: probe.Params}, true
+	}
 	var resp testResponse
 	if err := json.Unmarshal(buf, &resp); err != nil {
 		c.t.Fatalf("unmarshal %q: %v", buf, err)
 	}
-	return resp
+	return resp, serverNotification{}, false
+}
+
+func rawID(id interface{}) string {
+	b, _ := json.Marshal(id)
+	return string(b)
+}
+
+func (c *testClient) readResponse(id interface{}) testResponse {
+	c.t.Helper()
+	want := rawID(id)
+	for i := 0; i < 20; i++ {
+		resp, note, isNote := c.readMessage()
+		if isNote {
+			c.notifications = append(c.notifications, note)
+			continue
+		}
+		if string(resp.ID) == want {
+			return resp
+		}
+		c.t.Fatalf("unexpected response id %s, want %s", resp.ID, want)
+	}
+	c.t.Fatalf("response %s not received", want)
+	return testResponse{}
 }
 
 func (c *testClient) request(id interface{}, method string, params interface{}) testResponse {
 	c.t.Helper()
 	c.send(id, method, params)
-	return c.read()
+	return c.readResponse(id)
+}
+
+func (c *testClient) waitNotification(method string) json.RawMessage {
+	c.t.Helper()
+	for i, n := range c.notifications {
+		if n.Method == method {
+			c.notifications = append(c.notifications[:i], c.notifications[i+1:]...)
+			return n.Params
+		}
+	}
+	c.t.Fatalf("notification %s not received", method)
+	return nil
+}
+
+func sessionTokenFrom(t *testing.T, params json.RawMessage) string {
+	t.Helper()
+	var p struct {
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+		Session string `json:"session"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Session == "" || p.TextDocument.URI == "" {
+		t.Fatalf("invalid documentSession params: %s", params)
+	}
+	return p.Session
 }
 
 func TestInitializeCapabilities(t *testing.T) {
@@ -167,8 +238,9 @@ func TestInitializeCapabilities(t *testing.T) {
 	c.notify("initialized", map[string]interface{}{})
 }
 
-func TestDocumentLifecycleAndVersionOrder(t *testing.T) {
+func TestDocumentSessionTokenSnapshotAndOrdering(t *testing.T) {
 	srv, path, _ := startLSPServer(t, Options{})
+	saves := srv.DocumentService().SubscribeSaves(4)
 	c := dialLSP(t, path)
 	c.request(1, "initialize", map[string]interface{}{})
 	c.notify("initialized", map[string]interface{}{})
@@ -202,21 +274,29 @@ func TestDocumentLifecycleAndVersionOrder(t *testing.T) {
 	c.notify("textDocument/didSave", map[string]interface{}{
 		"textDocument": map[string]interface{}{"uri": uri},
 	})
-	// Wait for notifications to be processed by round-tripping a request.
+
 	resp := c.request(2, "shutdown", nil)
 	if resp.Error != nil || string(resp.Result) != "null" {
 		t.Fatalf("shutdown result=%s err=%+v", resp.Result, resp.Error)
 	}
-
-	doc, ok := srv.documentState(1, uri)
-	if !ok {
-		t.Fatal("document state missing")
+	token := document.SessionToken(sessionTokenFrom(t, c.waitNotification("memo/documentSession")))
+	snap, err := srv.DocumentService().Current(token)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if doc.Version != 3 || doc.Text != "* TODO 任务🚀\n正文" || !doc.Saved || !doc.Open {
-		t.Fatalf("unexpected doc state: %+v", doc)
+	if snap.Version() != 3 || string(snap.Text()) != "* TODO 任务🚀\n正文" || snap.Token() != token {
+		t.Fatalf("snapshot = v%d %q", snap.Version(), snap.Text())
+	}
+	select {
+	case ev := <-saves:
+		if ev.RealPath != "/tmp/work.org" || ev.ContentHash != snap.Hash() || ev.Trigger != "lsp:didSave" || ev.Version != 3 {
+			t.Fatalf("saved event = %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("didSave did not publish SavedEvent")
 	}
 
-	// Re-open on a fresh connection to verify independent state.
+	// Second connection on the same URI has an independent session/token.
 	c2 := dialLSP(t, path)
 	c2.request(1, "initialize", map[string]interface{}{})
 	c2.notify("textDocument/didOpen", map[string]interface{}{
@@ -226,33 +306,54 @@ func TestDocumentLifecycleAndVersionOrder(t *testing.T) {
 	if resp.Error != nil {
 		t.Fatalf("second connection shutdown error: %+v", resp.Error)
 	}
-	doc2, ok := srv.documentState(2, uri)
-	if !ok || doc2.Version != 7 || doc2.Text != "other" {
-		t.Fatalf("unexpected second connection state: %+v ok=%v", doc2, ok)
+	token2 := document.SessionToken(sessionTokenFrom(t, c2.waitNotification("memo/documentSession")))
+	if token2 == token {
+		t.Fatal("different connections received the same token")
+	}
+	snap2, err := srv.DocumentService().Current(token2)
+	if err != nil || snap2.Version() != 7 || string(snap2.Text()) != "other" {
+		t.Fatalf("second snapshot = %+v err=%v", snap2, err)
 	}
 	// First connection state unchanged.
-	doc1b, _ := srv.documentState(1, uri)
-	if doc1b.Version != 3 {
-		t.Fatalf("connection 1 state changed: %+v", doc1b)
+	snap1b, err := srv.DocumentService().Current(token)
+	if err != nil || snap1b.Version() != 3 || string(snap1b.Text()) != "* TODO 任务🚀\n正文" {
+		t.Fatalf("connection 1 state changed: %v %q", err, snap1b.Text())
 	}
 }
 
-func TestUTF32IncrementalAndIndependentState(t *testing.T) {
-	// Exercise applyContentChange with multi-byte characters.
-	text := "* 标题😀\n正文"
-	// Replace the emoji at line 0 character 4..5 (in UTF-32 code points).
-	got, ok := applyContentChange(text, &Range{
-		Start: Position{Line: 0, Character: 4},
-		End:   Position{Line: 0, Character: 5},
-	}, "X")
-	if !ok || got != "* 标题X\n正文" {
-		t.Fatalf("got %q ok=%v", got, ok)
+func TestReopenReplacesToken(t *testing.T) {
+	srv, path, _ := startLSPServer(t, Options{})
+	c := dialLSP(t, path)
+	c.request(1, "initialize", map[string]interface{}{})
+	uri := "file:///tmp/reopen.org"
+	c.notify("textDocument/didOpen", map[string]interface{}{
+		"textDocument": map[string]interface{}{"uri": uri, "languageId": "org", "version": 1, "text": "first"},
+	})
+	c.notify("textDocument/didClose", map[string]interface{}{
+		"textDocument": map[string]interface{}{"uri": uri},
+	})
+	c.notify("textDocument/didOpen", map[string]interface{}{
+		"textDocument": map[string]interface{}{"uri": uri, "languageId": "org", "version": 1, "text": "second"},
+	})
+	resp := c.request(2, "shutdown", nil)
+	if resp.Error != nil {
+		t.Fatal(resp.Error)
 	}
-	if _, ok := applyContentChange(text, &Range{
-		Start: Position{Line: 1, Character: 9},
-		End:   Position{Line: 1, Character: 9},
-	}, "x"); ok {
-		t.Fatal("out-of-range character should fail")
+	var tokens []document.SessionToken
+	for _, n := range c.notifications {
+		if n.Method == "memo/documentSession" {
+			tokens = append(tokens, document.SessionToken(sessionTokenFrom(t, n.Params)))
+		}
+	}
+	if len(tokens) != 2 || tokens[0] == tokens[1] {
+		t.Fatalf("expected two distinct tokens, got %v", tokens)
+	}
+	if _, err := srv.DocumentService().Current(tokens[0]); err != document.ErrSessionChanged {
+		t.Fatalf("old token should be invalid, got %v", err)
+	}
+	snap, err := srv.DocumentService().Current(tokens[1])
+	if err != nil || snap.Version() != 1 || string(snap.Text()) != "second" {
+		t.Fatalf("new snapshot = %+v err=%v", snap, err)
 	}
 }
 
@@ -268,13 +369,11 @@ func TestExitClosesOnlyCurrentConnection(t *testing.T) {
 	}
 
 	c1.notify("exit", nil)
-	// c1 should be closed by the server.
 	_ = c1.conn.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := c1.r.ReadByte(); err == nil {
 		t.Fatal("c1 still open after exit")
 	}
 
-	// c2 and the server remain alive.
 	if r := c2.request(2, "shutdown", nil); r.Error != nil {
 		t.Fatalf("c2 broken after c1 exit: %+v", r.Error)
 	}
