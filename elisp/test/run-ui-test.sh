@@ -62,6 +62,12 @@ cat >"$org" <<'ORG'
 :KIND: task
 :END:
 任务四正文
+** TODO 第五个任务
+:PROPERTIES:
+:ID: task-5
+:KIND: task
+:END:
+任务五正文
 ** PROJ 冲突任务
 :PROPERTIES:
 :ID: conflict-1

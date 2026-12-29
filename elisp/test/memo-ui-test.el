@@ -58,6 +58,23 @@
   (with-current-buffer memo-ui-tasks-buffer
     (check (string-match-p "第三个任务" (buffer-string)) "clear filter shows all tasks"))
 
+  ;; State transition from tasks view: TODO -> DOING.
+  (memo-ui--refresh-tasks memo-ui-tasks-buffer)
+  (with-current-buffer memo-ui-tasks-buffer
+    (goto-char (point-min))
+    (search-forward "第五个任务")
+    (let ((res (memo-ui-set-state "DOING")))
+      (check (equal (plist-get res :category) "applied") "set-state applied: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p "\\* DOING 第五个任务" content) "fifth task state written"))
+  (check (wait-until 4 (lambda ()
+                         (let ((resp (memo-rpc-tasks)))
+                           (cl-some (lambda (task)
+                                      (and (equal (plist-get (plist-get task :node) :orgId) "task-5")
+                                           (equal (plist-get (plist-get task :node) :todoKeyword) "DOING")))
+                                    (append (plist-get resp :tasks) nil)))))
+         "index reflects new task state")
+
   ;; Timeline view.
   (check (wait-until 4 (lambda ()
                          (condition-case nil

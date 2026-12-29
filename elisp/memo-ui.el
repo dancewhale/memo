@@ -86,6 +86,7 @@
 (define-key memo-ui-tasks-mode-map (kbd "g") #'memo-ui-refresh)
 (define-key memo-ui-tasks-mode-map (kbd "c") #'memo-ui-complete-task)
 (define-key memo-ui-tasks-mode-map (kbd "C") #'memo-ui-convert-task-at-point)
+(define-key memo-ui-tasks-mode-map (kbd "s") #'memo-ui-set-state)
 (define-key memo-ui-tasks-mode-map (kbd "d") #'memo-ui-diagnostics)
 (define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
@@ -584,6 +585,37 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                       :savedHash (memo-ui--file-hash file)
                       :preconditions (list :expectedState state))))
       (memo-ui--send-bind bind))))
+
+(defun memo-ui-set-state (state)
+  "Set the task at point in the tasks view to org state STATE (D131 prototype)."
+  (interactive
+   (list (completing-read "New state: "
+                          '("TODO" "DOING" "WAITING" "DONE" "CANCELLED")
+                          nil t)))
+  (let* ((task (memo-ui--task-at-point))
+         (node (and task (plist-get task :node)))
+         (file (and task (plist-get task :file)))
+         (id (and node (plist-get node :orgId)))
+         (current (and node (plist-get node :todoKeyword)))
+         (kind (and node (downcase (string-trim (or (plist-get node :kind) ""))))))
+    (cond
+     ((not task) (user-error "No task on this line"))
+     ((not (equal kind "task")) (user-error "Not a formal task"))
+     ((or (null current) (string-empty-p current) (equal current "PROJ"))
+      (user-error "Task has no TODO state"))
+     ((equal current state) (user-error "Task is already %s" state))
+     (t
+      (let* ((bind (list :operation "task.set-state"
+                         :target (list :kind "node" :orgId id)
+                         :realPath (plist-get file :realPath)
+                         :accessPath (plist-get file :accessPath)
+                         :readMode "saved"
+                         :savedHash (plist-get file :contentHash)
+                         :params (list :state state)
+                         :preconditions (list :expectedState current)))
+             (res (memo-ui--send-bind bind)))
+        (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
+        res)))))
 
 (defun memo-ui-convert-task-at-point ()
   "Convert the formal task at point in the tasks view to a project (D54)."

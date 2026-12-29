@@ -99,6 +99,7 @@ func newTestApp(docs *document.Service, editor *fakeEditor, wait time.Duration) 
 	a.Register(task.CompleteOperation{})
 	a.Register(task.PromoteOperation{})
 	a.Register(task.ConvertToProjectOperation{})
+	a.Register(task.SetStateOperation{})
 	a.Register(relation.AddLinkOperation{})
 	return a
 }
