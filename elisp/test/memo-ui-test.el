@@ -246,6 +246,26 @@
                                     (append (plist-get resp :projects) nil)))))
          "fourth task appears in project query")
 
+  ;; Saved search view finds body text and supports kind filter.
+  (memo-ui-search "冲突正文")
+  (with-current-buffer memo-ui-search-buffer
+    (check (derived-mode-p 'memo-ui-search-mode) "search mode")
+    (check (string-match-p "冲突任务" (buffer-string)) "search result title")
+    (check (string-match-p "conflict-1" (buffer-string)) "search result org id")
+    (check (string-match-p "body" (buffer-string)) "search matched body field")
+    (check (string-match-p "query=冲突正文" header-line-format) "search header params")
+    (goto-char (point-min))
+    (call-interactively #'memo-ui-open-entry)
+    (check (equal (buffer-file-name) org-file) "search jump to source"))
+  (let ((resp (memo-ui--refresh-search memo-ui-search-buffer "冲突" "task" nil 10)))
+    (check (>= (length (append (plist-get resp :items) nil)) 1) "search kind filter returns task")
+    (with-current-buffer memo-ui-search-buffer
+      (check (string-match-p "kind=task" header-line-format) "search kind header")))
+  (let ((resp (memo-ui--refresh-search memo-ui-search-buffer "不存在的查询词" nil nil nil)))
+    (check (= (length (append (plist-get resp :items) nil)) 0) "search empty result")
+    (with-current-buffer memo-ui-search-buffer
+      (check (string-match-p "No matches" (buffer-string)) "search no matches message")))
+
   ;; Diagnostics view shows kind/state conflict.
   (memo-ui-diagnostics)
   (with-current-buffer memo-ui-diagnostics-buffer

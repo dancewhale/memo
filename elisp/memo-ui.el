@@ -28,6 +28,7 @@
 (defvar memo-ui-relations-buffer "*Memo Relations*")
 (defvar memo-ui-projects-buffer "*Memo Projects*")
 (defvar memo-ui-diagnostics-buffer "*Memo Diagnostics*")
+(defvar memo-ui-search-buffer "*Memo Search*")
 
 (defcustom memo-ui-timeline-page-size 50
   "Number of timeline entries per page."
@@ -310,6 +311,13 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-search-mode)
+    (let ((p memo-ui--search-params))
+      (memo-ui--refresh-search (current-buffer)
+                               (plist-get p :query)
+                               (plist-get p :kind)
+                               (plist-get p :tag)
+                               (plist-get p :limit))))
    ((derived-mode-p 'memo-ui-diagnostics-mode) (memo-ui--refresh-diagnostics (current-buffer)))
    ((derived-mode-p 'memo-ui-projects-mode) (memo-ui--refresh-projects (current-buffer)))
    ((derived-mode-p 'memo-ui-relations-mode)
@@ -845,6 +853,71 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
   (let* ((resp (memo-rpc-coverage scope))
          (buf (get-buffer-create memo-ui-coverage-buffer)))
     (memo-ui--render-coverage resp buf)
+    (pop-to-buffer buf)))
+
+;;; Search view
+
+(define-derived-mode memo-ui-search-mode special-mode "Memo-Search"
+  "Major mode for Memo Saved search results.")
+
+(define-key memo-ui-search-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-search-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-search-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--search-params nil)
+
+(defun memo-ui--render-search (resp params &optional buffer)
+  "Render search response RESP and PARAMS into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-search-buffer)))
+         (items (append (plist-get resp :items) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-search-mode)
+        (memo-ui-search-mode))
+      (setq memo-ui--search-params params)
+      (setq header-line-format
+            (format "%s | %s"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (memo-ui--filter-summary params)))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if (null items)
+            (insert "No matches.\n")
+          (dolist (it items)
+            (let* ((node (plist-get it :node))
+                   (file (plist-get it :file))
+                   (title (or (plist-get node :title) ""))
+                   (kind (or (plist-get node :kind) ""))
+                   (org-id (or (plist-get node :orgId) ""))
+                   (fields (mapconcat #'identity (append (plist-get it :matchedFields) nil) ","))
+                   (snippet (or (plist-get it :snippet) ""))
+                   (start (point)))
+              (insert (format "%s [%s] (%s) {%s}\n    %s\n"
+                              title kind org-id fields snippet))
+              (put-text-property start (point) 'memo-ui-file (plist-get file :realPath))
+              (put-text-property start (point) 'memo-ui-title title)
+              (put-text-property start (point) 'memo-ui-entry it))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-search (&optional buffer query kind tag limit)
+  "Run search QUERY and render into BUFFER."
+  (let* ((resp (memo-rpc-search query kind tag limit))
+         (params (list :query query))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-search-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-search-buffer)))))
+    (when (and kind (not (string-empty-p kind))) (setq params (plist-put params :kind kind)))
+    (when (and tag (not (string-empty-p tag))) (setq params (plist-put params :tag tag)))
+    (when (and limit (> limit 0)) (setq params (plist-put params :limit limit)))
+    (memo-ui--render-search resp params buf)
+    resp))
+
+(defun memo-ui-search (query &optional kind tag limit)
+  "Search Saved nodes for QUERY and open the results view."
+  (interactive "sSearch query: ")
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-search-buffer)))
+    (memo-ui--refresh-search buf query kind tag limit)
     (pop-to-buffer buf)))
 
 ;;; Diagnostics view

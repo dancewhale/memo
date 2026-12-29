@@ -168,6 +168,19 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	if _, err := srv.handleRelations(ctx, nil, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("missing orgId should be invalid params")
 	}
+	// Saved search prototype.
+	searchRaw, err := srv.handleSearch(ctx, nil, json.RawMessage(`{"query":"正文"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	searchResp := searchRaw.(SearchResponse)
+	if len(searchResp.Items) != 1 || searchResp.Items[0].Node.OrgID != "task-1" ||
+		!strings.Contains(strings.Join(searchResp.Items[0].MatchedFields, ","), "body") {
+		t.Fatalf("search = %+v", searchResp)
+	}
+	if _, err := srv.handleSearch(ctx, nil, json.RawMessage(`{"query":"  "}`)); err == nil {
+		t.Fatal("empty query should be invalid params")
+	}
 	// Raw record is queryable through the index dataset.
 	ds, err := idx.Dataset(ctx)
 	if err != nil || len(ds.Records) != 1 || ds.Records[0].ID != "s1" {

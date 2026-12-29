@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"memo/internal/document"
 	"memo/internal/domain/outline"
 	"memo/internal/domain/relation"
+	"memo/internal/domain/search"
 	"memo/internal/domain/task"
 	"memo/internal/domain/timeline"
 	"memo/internal/index"
@@ -71,6 +74,7 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/query/timeline", s.handleTimeline)
 	r.Register("memo/query/coverage", s.handleCoverage)
 	r.Register("memo/query/relations", s.handleRelations)
+	r.Register("memo/query/search", s.handleSearch)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -253,6 +257,31 @@ func (s *Server) handleRelations(ctx context.Context, conn *jsonrpc.Conn, params
 		items = []relation.Item{}
 	}
 	return RelationsResponse{Items: items, Coverage: cov}, nil
+}
+
+// SearchResponse is the prototype Saved search query result.
+type SearchResponse struct {
+	Items    []search.Item  `json:"items"`
+	Coverage model.Coverage `json:"coverage"`
+}
+
+func (s *Server) handleSearch(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p search.Params
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	if strings.TrimSpace(p.Query) == "" {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "query is required", nil)
+	}
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	items := search.Query(ds, os.ReadFile, p)
+	if items == nil {
+		items = []search.Item{}
+	}
+	return SearchResponse{Items: items, Coverage: cov}, nil
 }
 
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
