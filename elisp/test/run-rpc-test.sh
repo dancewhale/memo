@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+tmp="$(mktemp -d)"
+server_pid=""
+cleanup() {
+  kill "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+mkdir -p "$tmp/run" "$tmp/data" "$tmp/index" "$tmp/org" "$tmp/home/.emacs.d"
+chmod 700 "$tmp/run"
+org="$tmp/org/work.org"
+cat >"$org" <<'ORG'
+* 项目一
+:PROPERTIES:
+:ID: proj-1
+:KIND: project
+:END:
+** TODO 搜索服务
+:PROPERTIES:
+:ID: task-1
+:KIND: task
+:END:
+正文
+ORG
+(cd "$root" && go build -o "$tmp/memo-bin" ./cmd/memo)
+XDG_RUNTIME_DIR="$tmp/run" "$tmp/memo-bin" \
+  --data-dir "$tmp/data" --index-dir "$tmp/index" \
+  --org-root "$tmp/org" --raw-domain sessions \
+  --scan-interval 1s --reconcile-interval 1s \
+  >"$tmp/server.log" 2>&1 &
+server_pid=$!
+for _ in $(seq 1 100); do
+  [ -S "$tmp/run/memo/memo.sock" ] && [ -S "$tmp/run/memo/lsp.sock" ] && break
+  sleep 0.05
+done
+HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" \
+  MEMO_RPC_SOCKET="$tmp/run/memo/memo.sock" \
+  MEMO_TEST_ORG_FILE="$org" \
+  emacs -Q --batch -l "$here/memo-rpc-test.el"

@@ -1,6 +1,6 @@
 # 架构讨论续接
 
-更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1–S5 原型均已实现**（双协议骨架、只读索引、文档 Live 协作与 Eglot 适配、写入安全闭环，以及 S5 存储隔离/原始记录与 blob/索引观察重试与代号级重建切换/外部适配边界）。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
+更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1–S5 原型均已实现**，并已接入 `cmd/memo` 启动流程（原始存储、索引管理启动同步/周期扫描、保存事件桥接、临时业务 RPC 方法与 `elisp/memo-rpc.el` 客户端）。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
 
 ## 新会话先读
 
@@ -69,7 +69,7 @@
 
 ## 下一轮建议
 
-S5 原型已落地（D129），S1–S5 原型均已具备。建议下一步：串联真实 Memo RPC 业务方法字段与 Emacs 命令、接入真实 `cmd/memo` 启动扫描/重建流程，并按真实数据验证性能与 D104/D119 适配维护成本；或回到开放问题确认 A1–A3 授权边界与各操作具体比较字段。
+已用临时原型 DTO 串联 `cmd/memo`、索引启动同步、保存事件桥接、业务 RPC 方法（`memo/query/outline`、`memo/query/tasks`、`memo/query/timeline`、`memo/query/coverage`、`memo/modify`、`memo/modifyBatch`、`memo/diff`）与 Emacs `memo-rpc.el` 客户端（握手、清单上报、超时/取消、重连状态机），端到端验证通过。下一步建议：确认这些业务 RPC 与操作字段是否升级为正式决策（D130+）、补齐 Emacs 查询/编辑命令与界面，再按真实数据验证性能、扫描/重建与适配维护成本。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 

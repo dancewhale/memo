@@ -124,3 +124,39 @@ func TestDataAndIndexDirPrecedence(t *testing.T) {
 		t.Fatalf("flag override = %q / %q", cfg.DataDir, cfg.IndexDir)
 	}
 }
+
+func TestOrgRootsDomainsAndIntervals(t *testing.T) {
+	cfg, err := Load(nil, env(map[string]string{
+		"XDG_RUNTIME_DIR":         "/run/user/42",
+		"MEMO_ORG_ROOTS":          "/tmp/org1:/tmp/org2",
+		"MEMO_RAW_DOMAINS":        "sessions,ratings",
+		"MEMO_SCAN_INTERVAL":      "15s",
+		"MEMO_RECONCILE_INTERVAL": "45s",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.OrgRoots) != 2 || cfg.OrgRoots[0] != "/tmp/org1" || cfg.OrgRoots[1] != "/tmp/org2" {
+		t.Fatalf("org roots = %v", cfg.OrgRoots)
+	}
+	if len(cfg.RawDomains) != 2 || cfg.RawDomains[0] != "sessions" || cfg.RawDomains[1] != "ratings" {
+		t.Fatalf("raw domains = %v", cfg.RawDomains)
+	}
+	if cfg.ScanInterval.Seconds() != 15 || cfg.ReconcileInterval.Seconds() != 45 {
+		t.Fatalf("intervals = %v %v", cfg.ScanInterval, cfg.ReconcileInterval)
+	}
+	cfg, err = Load([]string{
+		"--org-root", "/flag/o1", "--org-root", "/flag/o2",
+		"--raw-domain", "a", "--scan-interval", "2s",
+	}, env(map[string]string{"XDG_RUNTIME_DIR": "/run/user/42", "MEMO_ORG_ROOTS": "/env/o"}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.OrgRoots) != 2 || cfg.OrgRoots[0] != "/flag/o1" || cfg.ScanInterval.Seconds() != 2 || len(cfg.RawDomains) != 1 || cfg.RawDomains[0] != "a" {
+		t.Fatalf("flag config = %+v", cfg)
+	}
+	// Relative org roots are rejected.
+	if _, err := Load([]string{"--org-root", "relative/org"}, env(map[string]string{"XDG_RUNTIME_DIR": "/run/user/42"}), io.Discard); err == nil {
+		t.Fatal("expected error for relative org root")
+	}
+}

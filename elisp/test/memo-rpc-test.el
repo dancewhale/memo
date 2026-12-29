@@ -1,0 +1,95 @@
+;; -*- lexical-binding: t -*-
+(require 'cl-lib)
+(add-to-list 'load-path (expand-file-name ".." (file-name-directory load-file-name)))
+(require 'memo-rpc)
+
+(defun check (cond fmt &rest args)
+  (unless cond
+    (princ (format "FAIL: %s\n" (apply #'format fmt args)))
+    (kill-emacs 1))
+  (princ (format "PASS: %s\n" (apply #'format fmt args))))
+
+(defun wait-until (timeout f)
+  (let ((deadline (+ (float-time) timeout)))
+    (while (and (< (float-time) deadline) (not (funcall f)))
+      (accept-process-output nil 0.05)
+      (sleep-for 0.05))
+    (funcall f)))
+
+(let ((org-file (getenv "MEMO_TEST_ORG_FILE")))
+  (memo-rpc-connect)
+  (check (eq (memo-rpc-state) 'ready) "connected and ready")
+
+  ;; Open-file reporting and indirect dedup.
+  (find-file org-file)
+  (let ((files (append (memo-rpc-open-files) nil)))
+    (check (= (length files) 1) "one open file reported: %S" files)
+    (check (equal (plist-get (car files) :path) org-file) "access path reported"))
+  (let ((clone (clone-indirect-buffer "rpc-indirect" nil t)))
+    (let ((files (append (memo-rpc-open-files) nil)))
+      (check (= (length files) 1) "indirect buffer deduplicated"))
+    (with-current-buffer "rpc-indirect" (kill-buffer)))
+  (with-current-buffer (find-file-noselect org-file)
+    (let ((indirect (make-indirect-buffer (current-buffer) "rpc-ind2" t)))
+      (check (= (length (append (memo-rpc-open-files) nil)) 1) "make-indirect deduplicated")
+      (kill-buffer indirect)))
+
+  ;; Wait for startup sync and query tasks/timeline/outline.
+  (check (wait-until 8 (lambda ()
+                         (condition-case nil
+                             (let ((r (memo-rpc-tasks)))
+                               (equal (plist-get (plist-get r :coverage) :state) "complete"))
+                           (error nil))))
+         "index coverage becomes complete")
+  (let* ((resp (memo-rpc-tasks))
+         (tasks (append (plist-get resp :tasks) nil)))
+    (check (= (length tasks) 1) "one formal task")
+    (check (equal (plist-get (plist-get (car tasks) :node) :orgId) "task-1") "task id"))
+  (let ((resp (memo-rpc-outline)))
+    (check (= (length (append (plist-get resp :outline) nil)) 1) "outline root"))
+  (let ((resp (memo-rpc-timeline (list :date "2026-12-20"))))
+    (check (equal (plist-get (plist-get resp :coverage) :state) "complete") "timeline coverage")
+    (check (vectorp (plist-get resp :entries)) "timeline entries present"))
+
+  ;; Modify unopened file via real Go RPC, then verify file and index update.
+  (let* ((hash (with-temp-buffer
+                 (set-buffer-multibyte nil)
+                 (insert-file-contents-literally org-file)
+                 (secure-hash 'sha256 (current-buffer))))
+         (bind (list :operation "task.complete"
+                     :target (list :kind "node" :orgId "task-1")
+                     :realPath org-file :accessPath org-file
+                     :readMode "saved" :savedHash hash
+                     :preconditions (list :expectedState "TODO")))
+         (res (memo-rpc-modify bind)))
+    (check (equal (plist-get res :category) "applied") "modify applied: %S" res)
+    (check (equal (plist-get res :persistence) "persisted") "modify persisted")
+    (let ((content (with-temp-buffer
+                     (insert-file-contents org-file)
+                     (buffer-string))))
+      (check (string-match-p "\\* DONE 搜索服务" content) "file updated"))
+    ;; Save event bridge updates index without waiting for the scan interval.
+    (check (wait-until 4 (lambda ()
+                           (let ((tresp (memo-rpc-tasks)))
+                             (cl-some (lambda (t)
+                                        (equal (plist-get (plist-get t :node) :todoKeyword) "DONE"))
+                                      (append (plist-get tresp :tasks) nil)))))
+           "index updated after save bridge")
+    ;; Stale saved hash is rejected with a structured result.
+    (let ((stale (memo-rpc-modify bind)))
+      (check (equal (plist-get stale :category) "rejected") "stale rejected")
+      (check (equal (plist-get stale :reason) "version-conflict") "stale reason")))
+
+  ;; Standard JSON-RPC error maps to memo-rpc-error.
+  (let ((err (condition-case e
+                 (progn (memo-rpc-request 'memo/noSuchMethod nil) nil)
+               (memo-rpc-error (error-message-string e)))))
+    (check (and err (stringp err)) "unknown method signals memo-rpc-error: %S" err))
+
+  ;; Disconnect/reconnect lifecycle.
+  (memo-rpc-disconnect)
+  (check (eq (memo-rpc-state) 'closed) "disconnected state")
+  (memo-rpc-connect)
+  (check (memo-rpc-ready-p) "reconnected ready")
+  (memo-rpc-coverage)
+  (princ "ALL PASS\n"))

@@ -1,0 +1,199 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"memo/internal/app"
+	"memo/internal/document"
+	"memo/internal/domain/op"
+	"memo/internal/domain/relation"
+	"memo/internal/domain/task"
+	"memo/internal/index"
+	"memo/internal/model"
+	"memo/internal/storage/raw"
+)
+
+func hashOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, desc string, f func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if f() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timeout waiting for %s", desc)
+}
+
+func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	dataDir := filepath.Join(base, "data")
+	indexDir := filepath.Join(base, "index")
+	orgRoot := filepath.Join(base, "org")
+	if err := os.MkdirAll(orgRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orgContent := `* 项目一
+:PROPERTIES:
+:ID: proj-1
+:KIND: project
+:END:
+** TODO 搜索服务
+:PROPERTIES:
+:ID: task-1
+:KIND: task
+:END:
+正文
+`
+	orgPath := filepath.Join(orgRoot, "work.org")
+	if err := os.WriteFile(orgPath, []byte(orgContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rawStore, err := raw.OpenFileStore(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawStore.Put("sessions", "s1", nil, []byte(`{"role":"user"}`)); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := index.OpenManager(ctx, index.ManagerOptions{
+		IndexDir: indexDir, Raw: rawStore, RetryBase: 10 * time.Millisecond, RetryMax: 40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	docs := document.NewService()
+	application := app.New(docs, app.Options{WaitTimeout: 100 * time.Millisecond})
+	application.Register(task.CompleteOperation{})
+	application.Register(relation.AddLinkOperation{})
+	srv := New(Options{
+		Document: docs, Index: idx, App: application, Raw: rawStore,
+		OrgRoots: []string{orgRoot}, RawDomains: []string{"sessions"},
+	})
+
+	// Before indexing, queries still return a structured not-ready coverage.
+	tasksRaw, err := srv.handleTasks(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasksResp := tasksRaw.(TasksResponse)
+	if tasksResp.Coverage.State != model.CoverageNotReady || len(tasksResp.Tasks) != 0 {
+		t.Fatalf("not-ready tasks = %+v", tasksResp)
+	}
+
+	// Startup sync creates the first generation asynchronously.
+	if err := srv.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.WaitRebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tasksRaw, err = srv.handleTasks(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasksResp = tasksRaw.(TasksResponse)
+	if tasksResp.Coverage.State != model.CoverageComplete || len(tasksResp.Tasks) != 1 || tasksResp.Tasks[0].Node.OrgID != "task-1" {
+		t.Fatalf("tasks = %+v", tasksResp)
+	}
+	// JSON keys are stable lowerCamel for the prototype DTO.
+	encoded, _ := json.Marshal(tasksResp)
+	if !strings.Contains(string(encoded), `"taskCandidates"`) || !strings.Contains(string(encoded), `"coverage"`) {
+		t.Fatalf("json = %s", encoded)
+	}
+	outRaw, err := srv.handleOutline(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outRaw.(OutlineResponse).Outline) != 1 {
+		t.Fatalf("outline = %+v", outRaw)
+	}
+	timelineRaw, err := srv.handleTimeline(ctx, nil, json.RawMessage(`{"date":"2026-12-20"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timelineRaw.(TimelineResponse).Coverage.State != model.CoverageComplete || timelineRaw.(TimelineResponse).Entries == nil {
+		t.Fatalf("timeline = %+v", timelineRaw)
+	}
+	covRaw, err := srv.handleCoverage(ctx, nil, json.RawMessage(`{"scope":["`+orgPath+`"]}`))
+	if err != nil || covRaw.(CoverageResponse).Coverage.State != model.CoverageComplete {
+		t.Fatalf("scoped coverage = %+v err=%v", covRaw, err)
+	}
+	// Raw record is queryable through the index dataset.
+	ds, err := idx.Dataset(ctx)
+	if err != nil || len(ds.Records) != 1 || ds.Records[0].ID != "s1" {
+		t.Fatalf("records = %+v err=%v", ds.Records, err)
+	}
+
+	// Modify an unopened Org file through the provisional RPC handler; the
+	// saved event bridge updates the index without waiting for a scan.
+	bridgeCtx, bridgeCancel := context.WithCancel(context.Background())
+	defer bridgeCancel()
+	go srv.RunSaveBridge(bridgeCtx)
+	bind := app.Bind{
+		Operation:     task.CompleteOpID,
+		Target:        opTarget("task-1"),
+		RealPath:      orgPath,
+		AccessPath:    orgPath,
+		ReadMode:      app.ReadModeSaved,
+		SavedHash:     hashOf(orgContent),
+		Preconditions: json.RawMessage(`{"expectedState":"TODO"}`),
+	}
+	params, _ := json.Marshal(bind)
+	modRaw, err := srv.handleModify(ctx, nil, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := modRaw.(app.Result)
+	if mod.Category != app.CategoryApplied || mod.Persistence != app.PersistencePersisted {
+		t.Fatalf("modify = %+v", mod)
+	}
+	waitUntil(t, 2*time.Second, "index updated via save bridge", func() bool {
+		ds, err := idx.Dataset(ctx)
+		if err != nil || len(ds.Nodes) < 2 {
+			return false
+		}
+		for _, n := range ds.Nodes {
+			if n.OrgID == "task-1" && n.TodoKeyword == "DONE" {
+				return true
+			}
+		}
+		return false
+	})
+	// Diff handler on unavailable confirm basis reports explicit reason.
+	diffRaw, err := srv.handleDiff(ctx, nil, json.RawMessage(`{"realPath":"`+orgPath+`","originalHash":"a","confirmHash":"b"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := diffRaw.(app.DiffResult); d.Reason != "confirm-unavailable" || d.ConfirmAvailable {
+		t.Fatalf("diff = %+v", d)
+	}
+	// ModifyBatch handler decodes and returns per-item results.
+	batchParams, _ := json.Marshal(app.BatchRequest{Items: []app.Bind{bind}})
+	batchRaw, err := srv.handleModifyBatch(ctx, nil, batchParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = batchRaw.(app.BatchResult)
+	// Invalid params produce JSON-RPC invalid params errors.
+	if _, err := srv.handleTimeline(ctx, nil, json.RawMessage(`{bad`)); err == nil {
+		t.Fatal("expected invalid params error")
+	}
+}
+
+func opTarget(id string) op.Target { return op.Target{Kind: "node", OrgID: id} }

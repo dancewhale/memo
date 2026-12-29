@@ -1,0 +1,372 @@
+// Package api wires prototype Memo RPC business methods (S5 integration).
+// Method names and fields are provisional prototypes; final RPC encoding is
+// still open per D128/D129.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"memo/internal/adapter"
+	"memo/internal/app"
+	"memo/internal/document"
+	"memo/internal/domain/outline"
+	"memo/internal/domain/task"
+	"memo/internal/domain/timeline"
+	"memo/internal/index"
+	"memo/internal/jsonrpc"
+	"memo/internal/model"
+	"memo/internal/storage/raw"
+	"memo/internal/transport/rpc"
+)
+
+// Options configures the API server.
+type Options struct {
+	Document   *document.Service
+	Index      *index.Manager
+	App        *app.App
+	Raw        raw.Store
+	Scanner    adapter.OrgScanner
+	OrgRoots   []string
+	RawDomains []string
+}
+
+// Server registers business RPC methods and runs periodic index sync.
+type Server struct {
+	docs       *document.Service
+	idx        *index.Manager
+	app        *app.App
+	raw        raw.Store
+	scanner    adapter.OrgScanner
+	orgRoots   []string
+	rawDomains []string
+	syncMu     sync.Mutex
+}
+
+// New creates an API server.
+func New(opts Options) *Server {
+	scanner := opts.Scanner
+	if scanner == nil {
+		scanner = adapter.NewWalkOrgScanner()
+	}
+	return &Server{
+		docs:       opts.Document,
+		idx:        opts.Index,
+		app:        opts.App,
+		raw:        opts.Raw,
+		scanner:    scanner,
+		orgRoots:   append([]string(nil), opts.OrgRoots...),
+		rawDomains: append([]string(nil), opts.RawDomains...),
+	}
+}
+
+// Register installs prototype business methods on an RPC server.
+func (s *Server) Register(r *rpc.Server) {
+	r.Register("memo/query/outline", s.handleOutline)
+	r.Register("memo/query/tasks", s.handleTasks)
+	r.Register("memo/query/timeline", s.handleTimeline)
+	r.Register("memo/query/coverage", s.handleCoverage)
+	r.Register("memo/modify", s.handleModify)
+	r.Register("memo/modifyBatch", s.handleModifyBatch)
+	r.Register("memo/diff", s.handleDiff)
+}
+
+func decodeParams(params json.RawMessage, v interface{}) error {
+	if len(params) == 0 || string(params) == "null" {
+		return nil
+	}
+	return json.Unmarshal(params, v)
+}
+
+func emptyDataset() *model.Dataset {
+	return &model.Dataset{
+		Files:   []model.File{},
+		Nodes:   []model.Node{},
+		Links:   []model.Link{},
+		Records: []model.Record{},
+	}
+}
+
+func (s *Server) snapshot(ctx context.Context) (*model.Dataset, model.Coverage, error) {
+	cov, err := s.idx.Coverage(ctx, nil)
+	if err != nil {
+		return nil, model.Coverage{}, err
+	}
+	if cov.State == model.CoverageNotReady {
+		return emptyDataset(), cov, nil
+	}
+	ds, err := s.idx.Dataset(ctx)
+	if errors.Is(err, index.ErrIndexNotReady) {
+		cov.State = model.CoverageNotReady
+		return emptyDataset(), cov, nil
+	}
+	if err != nil {
+		return nil, model.Coverage{}, err
+	}
+	return ds, cov, nil
+}
+
+// OutlineResponse is the prototype outline query result.
+type OutlineResponse struct {
+	Outline  []outline.Node `json:"outline"`
+	Coverage model.Coverage `json:"coverage"`
+}
+
+func (s *Server) handleOutline(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	out := outline.Build(ds)
+	if out == nil {
+		out = []outline.Node{}
+	}
+	return OutlineResponse{Outline: out, Coverage: cov}, nil
+}
+
+// TasksResponse is the prototype tasks/projects query result.
+type TasksResponse struct {
+	Tasks             []task.TaskEntry    `json:"tasks"`
+	TaskCandidates    []task.Entry        `json:"taskCandidates"`
+	Projects          []task.ProjectEntry `json:"projects"`
+	ProjectCandidates []task.Entry        `json:"projectCandidates"`
+	ProjectTrees      []task.ProjectTree  `json:"projectTrees"`
+	Diagnostics       []task.Diagnostic   `json:"diagnostics"`
+	Coverage          model.Coverage      `json:"coverage"`
+}
+
+func (s *Server) handleTasks(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	tix := task.Build(ds)
+	resp := TasksResponse{
+		Tasks: tix.Tasks, TaskCandidates: tix.TaskCandidates,
+		Projects: tix.Projects, ProjectCandidates: tix.ProjectCandidates,
+		ProjectTrees: tix.ProjectTrees, Diagnostics: tix.Diagnostics,
+		Coverage: cov,
+	}
+	if resp.Tasks == nil {
+		resp.Tasks = []task.TaskEntry{}
+	}
+	if resp.TaskCandidates == nil {
+		resp.TaskCandidates = []task.Entry{}
+	}
+	if resp.Projects == nil {
+		resp.Projects = []task.ProjectEntry{}
+	}
+	if resp.ProjectCandidates == nil {
+		resp.ProjectCandidates = []task.Entry{}
+	}
+	if resp.ProjectTrees == nil {
+		resp.ProjectTrees = []task.ProjectTree{}
+	}
+	if resp.Diagnostics == nil {
+		resp.Diagnostics = []task.Diagnostic{}
+	}
+	return resp, nil
+}
+
+// TimelineResponse is the prototype timeline query result.
+type TimelineResponse struct {
+	Entries  []timeline.Entry `json:"entries"`
+	Coverage model.Coverage   `json:"coverage"`
+}
+
+func (s *Server) handleTimeline(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		Date    string `json:"date"`
+		From    string `json:"from"`
+		To      string `json:"to"`
+		Project string `json:"project"`
+		Task    string `json:"task"`
+		Tag     string `json:"tag"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	tix := task.Build(ds)
+	tl := timeline.Build(ds, tix)
+	entries := tl.Entries(timeline.Filter{
+		Date: p.Date, From: p.From, To: p.To,
+		ProjectOrgID: p.Project, TaskOrgID: p.Task, Tag: p.Tag,
+	})
+	if entries == nil {
+		entries = []timeline.Entry{}
+	}
+	return TimelineResponse{Entries: entries, Coverage: cov}, nil
+}
+
+// CoverageResponse is the prototype coverage query result.
+type CoverageResponse struct {
+	Coverage model.Coverage `json:"coverage"`
+}
+
+func (s *Server) handleCoverage(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		Scope []string `json:"scope"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	cov, err := s.idx.Coverage(ctx, p.Scope)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	return CoverageResponse{Coverage: cov}, nil
+}
+
+func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var bind app.Bind
+	if err := decodeParams(params, &bind); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	return s.app.Modify(ctx, bind), nil
+}
+
+func (s *Server) handleModifyBatch(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var req app.BatchRequest
+	if err := decodeParams(params, &req); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	return s.app.ModifyBatch(ctx, req), nil
+}
+
+type diffRequest struct {
+	RealPath     string `json:"realPath"`
+	OriginalHash string `json:"originalHash"`
+	ConfirmHash  string `json:"confirmHash"`
+}
+
+func (s *Server) handleDiff(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p diffRequest
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	return s.app.VersionDiff(p.RealPath, p.OriginalHash, p.ConfirmHash), nil
+}
+
+// SyncOnce scans configured Org roots and raw domains, rebuilding a new
+// generation when no active index is available or running normal updates.
+func (s *Server) SyncOnce(ctx context.Context) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	var paths []string
+	complete := true
+	doOrg := len(s.orgRoots) > 0
+	if doOrg {
+		p, c, err := s.scanner.Scan(ctx, s.orgRoots)
+		if err != nil {
+			complete = false
+		} else {
+			paths = p
+			complete = c
+		}
+	}
+	cov, err := s.idx.Coverage(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if cov.State == model.CoverageNotReady && !cov.Rebuilding {
+		return s.idx.Rebuild(ctx, paths, s.rawDomains, complete)
+	}
+	if doOrg {
+		if err := s.idx.SyncOrgPaths(ctx, paths, complete); err != nil {
+			return err
+		}
+	}
+	return s.syncRawDomains(ctx)
+}
+
+func (s *Server) syncRawDomains(ctx context.Context) error {
+	var firstErr error
+	for _, domain := range s.rawDomains {
+		if err := s.idx.SyncRawDomain(ctx, domain); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (s *Server) syncOrgOnly(ctx context.Context) error {
+	if len(s.orgRoots) == 0 {
+		return nil
+	}
+	paths, complete, err := s.scanner.Scan(ctx, s.orgRoots)
+	if err != nil {
+		complete = false
+	}
+	return s.idx.SyncOrgPaths(ctx, paths, complete)
+}
+
+// RunSaveBridge forwards document save events to the index manager so saved
+// content is indexed asynchronously (D127, D129, D38).
+func (s *Server) RunSaveBridge(ctx context.Context) {
+	if s.docs == nil || s.idx == nil {
+		return
+	}
+	ch := s.docs.SubscribeSaves(64)
+	defer s.docs.UnsubscribeSaves(ch)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			_ = s.idx.Observe(index.Observation{
+				Kind:    index.SourceOrg,
+				Path:    ev.RealPath,
+				Version: ev.ContentHash,
+			})
+		}
+	}
+}
+
+// RunSync performs an initial sync and then periodically scans Org roots and
+// reconciles raw domains on their configured intervals (D129).
+func (s *Server) RunSync(ctx context.Context, scanInterval, reconcileInterval time.Duration, onErr func(error)) {
+	if scanInterval <= 0 {
+		scanInterval = 30 * time.Second
+	}
+	if reconcileInterval <= 0 {
+		reconcileInterval = 60 * time.Second
+	}
+	if err := s.SyncOnce(ctx); err != nil && onErr != nil {
+		onErr(err)
+	}
+	scanTicker := time.NewTicker(scanInterval)
+	reconcileTicker := time.NewTicker(reconcileInterval)
+	defer scanTicker.Stop()
+	defer reconcileTicker.Stop()
+	triggerOrRun := func(runOnly func(context.Context) error) {
+		cov, err := s.idx.Coverage(ctx, nil)
+		if err == nil && cov.State == model.CoverageNotReady && !cov.Rebuilding {
+			err = s.SyncOnce(ctx)
+		} else if err == nil {
+			err = runOnly(ctx)
+		}
+		if err != nil && onErr != nil {
+			onErr(err)
+		}
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-scanTicker.C:
+			triggerOrRun(s.syncOrgOnly)
+		case <-reconcileTicker.C:
+			triggerOrRun(s.syncRawDomains)
+		}
+	}
+}

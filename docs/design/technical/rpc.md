@@ -188,3 +188,18 @@ Go 按 Memo RPC 连接保存打开文件声明：
 - D102 等待时限默认值的实测调整。
 
 LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D123。
+
+## 原型集成阶段方法（临时，未定案）
+
+2026-12-29 的集成原型暂用以下方法验证 `cmd/memo` 与 Emacs 完整链路，字段和命名不作为正式协议：
+
+- `memo/query/outline`：返回 `outline` 与 `coverage`。
+- `memo/query/tasks`：返回任务、候选、项目、项目树、诊断与 `coverage`。
+- `memo/query/timeline`：参数 `date`、`from`、`to`、`project`、`task`、`tag`，返回 `entries` 与 `coverage`。
+- `memo/query/coverage`：参数 `scope`（Org 真实路径或 `record:domain/id`），返回 `coverage`。
+- `memo/modify`：参数为 D128 绑定结构与操作参数，返回结构化单目标结果。
+- `memo/modifyBatch`：参数为固定目标集合，返回逐项结果与逐文档报告。
+- `memo/diff`：参数 `realPath`、`originalHash`、`confirmHash`，返回 D96 版本差异及可用性说明。
+
+Emacs 侧原型由 `elisp/memo-rpc.el` 提供连接、握手、清单上报、请求取消与重连，方法封装仍为临时接口。
+

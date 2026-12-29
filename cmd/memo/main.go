@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -11,9 +12,15 @@ import (
 	"syscall"
 	"time"
 
+	"memo/internal/api"
+	"memo/internal/app"
 	"memo/internal/config"
 	"memo/internal/document"
+	"memo/internal/domain/relation"
+	"memo/internal/domain/task"
+	"memo/internal/index"
 	"memo/internal/socket"
+	"memo/internal/storage/raw"
 	"memo/internal/transport/lsp"
 	"memo/internal/transport/rpc"
 )
@@ -32,6 +39,23 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 		return err
 	}
 
+	rawStore, err := raw.OpenFileStore(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("raw store: %w", err)
+	}
+	indexMgr, err := index.OpenManager(context.Background(), index.ManagerOptions{
+		IndexDir: cfg.IndexDir,
+		Raw:      rawStore,
+	})
+	if err != nil {
+		return fmt.Errorf("index: %w", err)
+	}
+	syncCtx, syncCancel := context.WithCancel(context.Background())
+	defer func() {
+		syncCancel()
+		_ = indexMgr.Close()
+	}()
+
 	rpcLn, err := socket.Listen(cfg.RPCSocket)
 	if err != nil {
 		return fmt.Errorf("rpc socket: %w", err)
@@ -46,6 +70,23 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 	rpcSrv := rpc.NewServer(rpc.Options{MaxMessageBytes: cfg.MaxMessageBytes})
 	lspSrv := lsp.NewServer(lsp.Options{MaxMessageBytes: cfg.MaxMessageBytes, Document: docs})
 	docs.SetEditorClient(lspSrv)
+
+	application := app.New(docs, app.Options{})
+	application.Register(task.CompleteOperation{})
+	application.Register(relation.AddLinkOperation{})
+	apiSrv := api.New(api.Options{
+		Document:   docs,
+		Index:      indexMgr,
+		App:        application,
+		Raw:        rawStore,
+		OrgRoots:   cfg.OrgRoots,
+		RawDomains: cfg.RawDomains,
+	})
+	apiSrv.Register(rpcSrv)
+	go apiSrv.RunSaveBridge(syncCtx)
+	go apiSrv.RunSync(syncCtx, cfg.ScanInterval, cfg.ReconcileInterval, func(err error) {
+		logger.Printf("index sync: %v", err)
+	})
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- rpcSrv.Serve(rpcLn) }()

@@ -75,8 +75,8 @@ type ProjectEntry struct {
 
 // Entry is a candidate or simple node reference with its file.
 type Entry struct {
-	Node model.Node
-	File model.File
+	Node model.Node `json:"node"`
+	File model.File `json:"file"`
 }
 
 // TaskTree is a formal task and its child tasks.

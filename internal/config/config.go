@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 )
 
 const (
@@ -19,11 +21,26 @@ const (
 // Config holds process configuration resolved from flags, environment and
 // defaults.
 type Config struct {
-	RPCSocket       string
-	LSPSocket       string
-	MaxMessageBytes int64
-	DataDir         string
-	IndexDir        string
+	RPCSocket         string
+	LSPSocket         string
+	MaxMessageBytes   int64
+	DataDir           string
+	IndexDir          string
+	OrgRoots          []string
+	RawDomains        []string
+	ScanInterval      time.Duration
+	ReconcileInterval time.Duration
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error {
+	if v == "" {
+		return errors.New("empty value")
+	}
+	*s = append(*s, v)
+	return nil
 }
 
 // DefaultPaths returns the default socket paths derived from XDG_RUNTIME_DIR.
@@ -55,6 +72,12 @@ func Load(args []string, getenv func(string) string, stderr io.Writer) (Config, 
 	fs.Int64Var(&cfg.MaxMessageBytes, "max-message-bytes", 0, "maximum JSON-RPC message size in bytes")
 	fs.StringVar(&cfg.DataDir, "data-dir", "", "raw business data directory")
 	fs.StringVar(&cfg.IndexDir, "index-dir", "", "derived index directory")
+	var orgRootFlags stringList
+	var rawDomainFlags stringList
+	fs.Var(&orgRootFlags, "org-root", "managed Org root directory (repeatable)")
+	fs.Var(&rawDomainFlags, "raw-domain", "raw record domain to reconcile (repeatable)")
+	scanIntervalStr := fs.String("scan-interval", "", "Org scan interval (duration, e.g. 30s)")
+	reconcileIntervalStr := fs.String("reconcile-interval", "", "raw record reconcile interval (duration)")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -129,6 +152,57 @@ func Load(args []string, getenv func(string) string, stderr io.Writer) (Config, 
 		return Config{}, fmt.Errorf("index directory must be absolute: %q", cfg.IndexDir)
 	}
 
+	// Managed Org roots and raw record domains (D129 prototype startup wiring).
+	if len(orgRootFlags) > 0 {
+		cfg.OrgRoots = append([]string(nil), orgRootFlags...)
+	} else if v := getenv("MEMO_ORG_ROOTS"); v != "" {
+		cfg.OrgRoots = splitList(v, string(os.PathListSeparator))
+	}
+	for i, root := range cfg.OrgRoots {
+		if !filepath.IsAbs(root) {
+			return Config{}, fmt.Errorf("org root must be absolute: %q", root)
+		}
+		cfg.OrgRoots[i] = filepath.Clean(root)
+	}
+	if len(rawDomainFlags) > 0 {
+		cfg.RawDomains = append([]string(nil), rawDomainFlags...)
+	} else if v := getenv("MEMO_RAW_DOMAINS"); v != "" {
+		cfg.RawDomains = splitList(v, ",")
+	} else {
+		cfg.RawDomains = []string{"sessions"}
+	}
+
+	cfg.ScanInterval = 30 * time.Second
+	if v := getenv("MEMO_SCAN_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("invalid MEMO_SCAN_INTERVAL %q", v)
+		}
+		cfg.ScanInterval = d
+	}
+	if *scanIntervalStr != "" {
+		d, err := time.ParseDuration(*scanIntervalStr)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("invalid scan interval %q", *scanIntervalStr)
+		}
+		cfg.ScanInterval = d
+	}
+	cfg.ReconcileInterval = 60 * time.Second
+	if v := getenv("MEMO_RECONCILE_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("invalid MEMO_RECONCILE_INTERVAL %q", v)
+		}
+		cfg.ReconcileInterval = d
+	}
+	if *reconcileIntervalStr != "" {
+		d, err := time.ParseDuration(*reconcileIntervalStr)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("invalid reconcile interval %q", *reconcileIntervalStr)
+		}
+		cfg.ReconcileInterval = d
+	}
+
 	if !filepath.IsAbs(cfg.RPCSocket) {
 		return Config{}, fmt.Errorf("RPC socket path must be absolute: %q", cfg.RPCSocket)
 	}
@@ -136,4 +210,15 @@ func Load(args []string, getenv func(string) string, stderr io.Writer) (Config, 
 		return Config{}, fmt.Errorf("LSP socket path must be absolute: %q", cfg.LSPSocket)
 	}
 	return cfg, nil
+}
+
+func splitList(v string, sep string) []string {
+	var out []string
+	for _, part := range strings.Split(v, sep) {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
