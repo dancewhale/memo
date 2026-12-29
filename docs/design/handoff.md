@@ -1,11 +1,11 @@
 # 架构讨论续接
 
-更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D127**。迄今的讨论以设计和验证为主，尚未进入重构实施。
+更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D128**。迄今的讨论以设计和验证为主，尚未进入重构实施。
 
 ## 新会话先读
 
 1. [需求基线](PIM-Requirements.md) 与[核心总体架构](core.md)。
-2. [决策登记表](decisions.md) 查看 D01–D127，重点看第 1、2、3、9 节的运行架构、信息模型与索引一致性。
+2. [决策登记表](decisions.md) 查看 D01–D128，重点看第 1、2、3、9 节的运行架构、信息模型与索引一致性。
 3. [开放问题](open-questions.md) 查看尚未决定的事项。
 4. 按议题查阅[文档、索引与查询](technical/documents.md)、[交互与可编程扩展](technical/interaction.md)、[Memo RPC 协议](technical/rpc.md)、[Go 后端模块与验证切片](technical/backend.md)、[问题工作流](workflows/questions.md)、[AI 工作流](workflows/ai.md) 等。
 5. [现状快照](current-architecture.md) 只用于了解旧实现和评估复用；[归档](archive/2026-12-28-v0/)保存重构前文档。
@@ -64,10 +64,11 @@
 | S1 骨架细化 | `sourcegraph/jsonrpc2 v0.2.5` + `internal/jsonrpc`；最小包目录、配置优先级、套接字规则、最小 LSP/RPC 方法与原型验收。 | D125 |
 | S2 解析与索引 | 新建 `internal/org` 子集解析器和带字节偏移 AST；`internal/index` 接口、SQLite 候选原型和 S2 查询验证。 | D126 |
 | S3 文档服务 | 令牌隔离会话、不可变 Live 快照、LSP 生命周期接口、版本等待/取消、D101 恢复等待、惰性解析缓存和保存事件。 | D127 |
+| S4 写入安全 | 领域 `Check`/`Compare`/`Plan` 与字节偏移编辑、Saved 内容哈希版本、应用层单目标与批量编排、结果分类、`memo/applyEdit` 持久化回报与在途门控、未打开文件原子替换。 | D128 |
 
 ## 下一轮建议
 
-D127 已细化 S3 文档服务接口和 Live 快照存储。建议下一步按 S1–S3 细化结果搭建最小原型并对照样例验证；或者继续细化 **S4 写入安全闭环接口**，明确领域操作、应用层编排、校验结果和 `memo/applyEdit` 生成与结果处理的边界。
+D128 已细化 S4 写入安全闭环接口，包括领域操作、应用层编排、结果分类以及 `memo/applyEdit` 的持久化回报与在途保护。建议下一步按 S1–S4 细化结果搭建最小原型并对照样例验证；或者继续细化 **S5 存储隔离、重建与外部适配接口**，明确原始业务记录存储、索引异步重建切换和外部适配边界。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 

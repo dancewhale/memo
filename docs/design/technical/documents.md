@@ -295,6 +295,46 @@ S2 先以 Go 内部查询接口和独立测试/临时 CLI 输出验证，不固�
 
 同一文件不同连接/批次的会话按令牌隔离，Live 请求通过令牌选择，不按路径隐式选择；文档服务锁内只做快照状态修改，不执行 Org 解析和领域计算。验收见 [S3 文档服务与 Live 快照验收（D127）](interaction.md#s3-文档服务与-live-快照验收d127待实现)。
 
+## S4 写入安全闭环接口（D128）
+
+### 职责边界
+
+| 层 | 负责 |
+|---|---|
+| `internal/domain/<领域>` | 只读 `Check`、`Compare`、`Plan`：业务前提、D90 比较范围、源码保留式局部修改生成与逐项结论 |
+| `internal/document` | 快照获取、D91 原版本读取、版本与令牌校验、打开状态与路径判断、独立写盘、经注入接口发出 `memo/applyEdit`、保存事件与恢复等待 |
+| `internal/app`（或 `operation`） | 单目标 Saved→Live 重试/确认（D89–D96）、批量固定集合/分组/部分成功/撤销恢复（D97–D101）、跨文件保存汇总（D47） |
+| `transport` | 协议 DTO 转换、`memo/applyEdit` 线格式与错误映射，不承担重试和批量规则 |
+| Emacs 适配模块 | 令牌/版本校验、原子应用、保存判断、回报持久化状态，失败回滚后触发 D101 全文恢复 |
+
+`document` 不导入 `domain`；`domain` 不导入 `transport`，也不访问会话、锁、文件或协议。
+
+### 领域操作与编辑
+
+操作契约分三阶段：`Check(doc, target, params)` 核对目标身份、缺失、重复、已完成和业务前提，返回 `ok`、`already-done`、`duplicate`、`target-missing`、`ambiguous-target`、`precondition-mismatch` 等；`Compare(orig, cur, target, params)` 按 D90 比较原版本与当前版本，返回相关字段新旧值或无法比较；`Plan(doc, target, params)` 在通过校验的同一版本上生成编辑与预期结果。
+
+编辑为按 UTF-8 字节偏移升序、互不重叠的替换 `{StartByte, EndByte, Replacement}`，基于 D126 AST 位置。打开文档由文档服务统一换算为 UTF-32 的 LSP 位置，未打开文件直接应用到快照字节，两者共用源码保留路径。
+
+### 版本身份与绑定
+
+请求绑定操作名、稳定目标身份（`SourceRef`）、来源真实路径与原访问路径、读取模式、操作参数和查询传回的业务前提。Saved 模式以内容 SHA-256 作为可核实的版本标识（与 D126 文件哈希、D127 保存事件一致，不新增持久化计数器）；Live 模式使用文档会话令牌与整数版本，快照自带内容哈希。
+
+### 编排与结果
+
+- 单目标：按绑定读取当前状态；已打开或状态未知不得独立写盘。Saved 发现活跃 Live 会话时按 D89 转入 Live 流程；同一真实路径有多个活跃会话时返回会话不唯一，不按路径臆选。按 D91 顺序（磁盘哈希匹配 → 最近保存内容缓存 → 活跃快照缓存）取原版本，按 D90 比较；相关未变自动构造一次 Live 新请求，变化返回 D95 确认结果，依据缺失拒绝自动重试。应用阶段再次版本不符立即停止（D92）。
+- 批量：固定目标列表，逐项校验后按文档分组，同一快照上合并可执行项为一份编辑并一次应用；确认、跳过、拒绝、失败项保留逐项结果，独立文档继续。S4 批内按文档顺序处理。
+- 结果由类别、稳定原因码和附加数据组成：`applied`（`persisted`、`buffer-only`、`save-failed`）、`needs-confirmation`（`related-change`、`original-unavailable`）、`skipped`（`duplicate`）、`rejected`（`target-missing`、`ambiguous-target`、`already-done`、`precondition-mismatch`、`version-conflict`、`session-changed`、`sync-not-ready`、`original-unavailable`、`open-state-unknown`、`path-error`、`multi-session-ambiguous`、`cancelled`）和 `failed`（`write-failed`、`apply-failed`）。
+
+### `memo/applyEdit` 与恢复
+
+成功响应补充 `persistence` 字段：`{"applied": true, "persistence": "persisted" | "buffer-only" | "save-failed"}`。Emacs 在请求处理内按应用前 Buffer 是否干净决定：干净则原子应用后同步保存并回报 `persisted` 或 `save-failed`；已有草稿只应用并回报 `buffer-only`。应用前校验失败仍返回 `applied: false` 与 D118 既有原因码。
+
+文档服务在 `memo/applyEdit` 在途期间不把高于基准版本的中间快照标为就绪；成功响应后解除并恢复增量同步，失败响应后置 `restorePending`，直到收到更高版本完整文本（D101、D127 补充）。发出 `memo/applyEdit` 或开始替换磁盘文件之前可响应取消；已提交应用按实际结果报告，不伪装为已取消，也不触发自动重试。
+
+未打开文件在内存生成完整新内容，写入同目录临时文件并同步，替换前重读磁盘核实哈希仍等于快照哈希，再原子重命名并发出保存事件；哈希已变返回版本冲突且不改原文件。核实与重命名之间的外部并发窗口按 D110 接受。
+
+S4 固化上述 Go 内部接口、`memo/applyEdit` 行为和结果分类，不固化业务 RPC 方法名与字段编码，也不固化各操作的具体前提和比较字段。验收见 [S4 写入安全闭环验收（D128）](interaction.md#s4-写入安全闭环验收d128待实现)。
+
 ## 中文检索和性能（T3）
 
 规划跨度 20 年、约 1 万个 Org 文件，单文件最大约 100 KB，节点数待统计。中文为主，夹少量英文，多来源。常用查询为 2–12 个字，必须支持双字，不要求单字。希望输入时更新，常用查询一秒内返回。
