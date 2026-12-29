@@ -2,11 +2,22 @@
 package task
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
 	"memo/internal/model"
 )
+
+var knownKinds = map[string]bool{
+	"task":     true,
+	"project":  true,
+	"worklog":  true,
+	"journal":  true,
+	"question": true,
+	"judgment": true,
+	"note":     true,
+}
 
 // TaskStates are the Org TODO keywords that belong to task state flow.
 var TaskStates = []string{"TODO", "DOING", "WAITING", "DONE", "CANCELLED"}
@@ -136,6 +147,39 @@ func Build(ds *model.Dataset) *Index {
 		ix.nodeMap[NodeKey{FileID: n.FileID, NodeSeq: n.Seq}] = n
 	}
 
+	// Diagnostics for duplicate Org IDs and unknown KIND values (D42, D48, D55).
+	byOrgID := make(map[string][]model.Node)
+	for _, n := range ds.Nodes {
+		f := ix.fileMap[n.FileID]
+		if n.OrgID != "" {
+			byOrgID[n.OrgID] = append(byOrgID[n.OrgID], n)
+		}
+		k := strings.ToLower(strings.TrimSpace(n.Kind))
+		if k != "" && !knownKinds[k] {
+			ix.Diagnostics = append(ix.Diagnostics, Diagnostic{
+				Code:     "unknown-kind",
+				Message:  fmt.Sprintf("unknown KIND %q", n.Kind),
+				RealPath: f.RealPath,
+				NodeSeq:  n.Seq,
+				OrgID:    n.OrgID,
+			})
+		}
+	}
+	for orgID, list := range byOrgID {
+		if len(list) < 2 {
+			continue
+		}
+		for _, n := range list {
+			f := ix.fileMap[n.FileID]
+			ix.Diagnostics = append(ix.Diagnostics, Diagnostic{
+				Code:     "duplicate-org-id",
+				Message:  fmt.Sprintf("duplicate Org ID %q", orgID),
+				RealPath: f.RealPath,
+				NodeSeq:  n.Seq,
+				OrgID:    orgID,
+			})
+		}
+	}
 	// Pass 1: collect formal tasks, projects and candidates.
 	for _, n := range ds.Nodes {
 		f := ix.fileMap[n.FileID]
@@ -218,6 +262,16 @@ func Build(ds *model.Dataset) *Index {
 		}
 	}
 
+	sort.SliceStable(ix.Diagnostics, func(i, j int) bool {
+		a, b := ix.Diagnostics[i], ix.Diagnostics[j]
+		if a.RealPath != b.RealPath {
+			return a.RealPath < b.RealPath
+		}
+		if a.NodeSeq != b.NodeSeq {
+			return a.NodeSeq < b.NodeSeq
+		}
+		return a.Code < b.Code
+	})
 	ix.ProjectTrees = buildProjectTrees(ix)
 	return ix
 }
