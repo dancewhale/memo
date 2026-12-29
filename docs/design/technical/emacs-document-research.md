@@ -31,6 +31,12 @@
 
 手动重连时模拟服务未及时关闭旧套接字，Eglot 警告后清理连接并成功重连。未测崩溃自动恢复、真实 Go 服务、lsp-mode 运行行为、自然防抖延迟或大文件性能。
 
+## 间接 Buffer 实验
+
+2026-12-29，在临时 Emacs 31.1 批处理环境打开 tiny.org，用 `make-indirect-buffer` 创建两个间接 Buffer。对三个 Buffer 取 `(or (buffer-base-buffer buf) buf)`，再取访问路径并调用 `file-truename`，去重后得到一个文件。
+
+缩窄第一个间接 Buffer 并插入一个汉字，基础 Buffer 增加一个字符，第二个间接 Buffer 未缩窄且全文与基础 Buffer 相同。关闭第一个间接 Buffer 后，另两个仍存活。未保存文件，未接入 Eglot 或 Go。
+
 ## 对 Go 服务的约束与待验证项
 
 - D36 要求 shutdown 和 exit 只结束对应 LSP 会话。多个项目连接可以共享后端索引。LSP 项目和 D32 的个人工作空间分别管理。
