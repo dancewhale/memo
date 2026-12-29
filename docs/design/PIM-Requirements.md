@@ -131,7 +131,7 @@
 
 - **R-DATA-02 · 节点、文件身份与按需 ID**  
   所有 Org 标题（含普通分组和小节）统一索引为 Node；NodeID 和 FileID 为内部标识，重建可变化。业务对象和长期引用以原文中的稳定 Org ID 保持身份；扫描只读，不自动补写 ID。创建需稳定身份的对象、确认长期引用或转正候选时，按需复用已有唯一 ID 或局部补写，并标记保存前的待持久化状态。重复 ID 必须报告冲突，不得静默绑定；缺失 ID 的普通标题不影响浏览和搜索。  
-  *决策*：D42、D43、D46、D48、D126；*验收*：[节点身份](technical/documents.md#节点身份验收d42)、[文件身份](technical/documents.md#文件身份验收d43)、[按需补写](technical/documents.md#按需补写验收d46)、[S2 Org 解析与 Node 索引](technical/documents.md#s2-org-解析器与-node-索引验收d126待实现)。
+  *决策*：D42、D43、D46、D48、D126；*验收*：[节点身份](technical/documents.md#节点身份验收d42)、[文件身份](technical/documents.md#文件身份验收d43)、[按需补写](technical/documents.md#按需补写验收d46)、[S2 Org 解析与 Node 索引](technical/documents.md#s2-org-解析器与-node-索引验收d126原型已实现)。
 
 - **R-DATA-03 · 单一业务类型与类型识别**  
   每个 Node 至多一个业务 Kind，类型由节点自身声明，不继承父节点。正式项目使用 `KIND: project`，正式任务使用 `KIND: task`；`PROJ` 表示项目的 Org 状态，不是任务状态流转。带任务类 TODO 但无 KIND 的标题作为任务候选，只有用户确认后才在原节点写入 `KIND: task`；仅带 `PROJ` 无 KIND 的标题作为项目候选。TODO/PROJ 与 KIND 冲突时保留显式类型并报告冲突，不自动改写。  

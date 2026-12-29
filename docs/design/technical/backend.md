@@ -100,6 +100,8 @@ S1 暂不实现 document、index、domain、storage 业务逻辑，测试使用�
 
 ### 实现状态（原型）
 
+S2 原型位于 `internal/org`（子集解析器）、`internal/model`、`internal/index`（MemoryStore/SQLiteStore）、`internal/domain/{task,timeline,outline}` 与 `cmd/memo-index` 临时 CLI；测试覆盖中文/emoji/CRLF、块内标题、字节范围、抽屉/计划/LOGBOOK/链接、增量与全量重建一致、解析失败保留旧索引、任务/项目树/候选/诊断、工作日志归属与时间线筛选、完成事件与 CLOSED 回退。
+
 S1 原型已位于仓库根模块：`cmd/memo`、`internal/config`、`internal/socket`、`internal/jsonrpc`、`internal/transport/{rpc,lsp}`，单元测试覆盖 D125 协议与并发/取消/超限行为；已用 Emacs 31.1 `jsonrpc.el` 和 Eglot 公开 `:process` CONTACT 与真实二进制联调，SIGTERM 清理套接字、重复启动拒绝和 Eglot 断开不影响服务均已验证。
 
 ### 最小协议行为
