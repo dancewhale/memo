@@ -150,6 +150,77 @@ Saved 列表来自 work.org V10，未返回正文。操作需要比较正文，�
 - 编辑、保存不更换打开批次。断线重连后重新打开文档，旧连接上的等待请求失效，即使 URI 和版本相同也不得继续执行。
 - 单独延迟第一次打开时发出的 Memo RPC，使它在重开至同一版本后才首次到达 Go。另测旧批次的 `workspace/applyEdit` 在重开后才抵达 Emacs。验证两条路径均不会误改新文档。若无法区分，记录协议缺口，按 D104 评估适配方案。仅通过旧任务取消测试不足以证明这两条路径安全。
 
+[Emacs 实验](emacs-document-research.md#文档重开与迟到编辑实验)确认：重开至相同版本后，无会话信息的旧 `workspace/applyEdit` 会被 Eglot 接受并修改新 Buffer。解决方式见 D117。
+
+## 文档会话令牌验收（D117，待实现）
+
+- 打开文档至 V2，延迟一次 Live 业务请求。关闭后重开同一 URI 并编辑到 V2 且内容不同。旧请求携带旧令牌到达 Go 时按会话已变化拒绝，不读取、不修改新快照；携带新令牌的请求正常处理。
+- Go 处理 `didOpen` 后下发令牌；关闭、重开或基础 Buffer 销毁时清除旧令牌。旧批次编辑请求携带旧令牌在重开后抵达 Emacs 时不应用并以失败返回，Buffer 内容保持不变；新令牌编辑正常应用。
+- 编辑和保存不改变令牌；断线重连重新 `didOpen` 后令牌变化，旧连接等待请求和旧令牌业务请求均失效，即使 URI 和版本相同。
+- 令牌不匹配时立即拒绝，不按 D102 等待版本；令牌匹配时仍须单独通过版本与写入前校验，版本不符继续按 D102、D87 处理。
+
+## 令牌协议与适配模块验收（D118，待实现）
+
+- Go 处理 `didOpen` 后在**同一 LSP 连接**发送 `memo/documentSession`，Elisp 收到前不发送依赖该文档的 Live 业务请求；收到后把令牌绑定到基础 Buffer，间接 Buffer 共用，找不到仍打开的基础 Buffer 时忽略通知。
+- `memo/applyEdit` 只接受单份文档的 WorkspaceEdit。令牌匹配、版本匹配且编辑合法时原子应用并返回 `applied: true`；令牌过期、版本不符、目标未打开、编辑包含多份文档或结构非法时，分别返回对应 `failureReason` 且 Buffer 保持不变；应用异常时整体撤销并返回 `apply-failed`。
+- 关闭、重开、断线重连和基础 Buffer 销毁时先清除旧令牌。旧令牌的编辑请求在重开后到达时不会应用；新令牌通知到达后恢复处理。
+- 模拟 Eglot 内部符号缺失或改名时，适配模块明确报告不兼容，其他 Memo 模块不直接调用 `eglot--` 内部接口。
+
+## 适配模块同步操作验收（D119，待实现）
+
+- D103：编辑基础 Buffer 后不等待 idle timer，发起 Live 请求前调用适配模块立即发送，服务端按当前版本收到增量 `didChange`；随后 idle timer 不重复发送同一变更。
+- D101：模拟合并修改部分应用后异常，`atomic-change-group` 回滚完成后在同一调用栈内同步完整 Buffer，服务端收到高于旧版本的全文 `didChange`，内容与回滚后的完整 Buffer 一致；服务端不会先收到回滚产生的增量消息。
+- D116：在间接 Buffer 编辑后等待基础 Buffer 的 idle timer，服务端收到一次完整文本 `didChange`，版本单调递增；编辑后立即发起 Live 请求时，适配模块立即发送完整文本。基础 Buffer 普通编辑仍发送增量。
+- 间接 Buffer 归一化后，克隆继承的 Eglot managed mode 和生命周期回调不再生效。基础 Buffer 原本启用 Flymake/ElDoc 时，间接 Buffer 保留用户模式且不再运行 Eglot 回调；未启用时也不残留 Eglot 回调。所有视图继续正常编辑和缩窄。
+- 适配模块内部接口清单与 D119 一致；启用时缺少任一内部符号会明确报告不兼容。
+
+## 业务 RPC 协议验收（D120，待实现）
+
+- Emacs 经 Unix 域套接字连接独立的 Go 服务，使用 JSON-RPC 2.0 和 Content-Length 封装。无需初始化 LSP，也不依赖当前 Buffer，即可完成业务请求；断开 Memo RPC 不影响有效的 LSP 会话。
+- 中文、emoji 和长文本经请求与响应往返后内容一致；通知正确送达；未知方法返回标准 JSON-RPC 错误码 `-32601`；业务错误字段位于 `error.data`。
+- Emacs 侧通过内置 `jsonrpc.el` 完成同步或异步请求、响应匹配、超时和取消，不自行实现 JSON 编解码或消息分帧。
+- 同一 Go 服务接受多个客户端连接；一个连接断开不影响其他连接与 LSP 会话。套接字目录和文件仅允许当前用户访问；Go 启动时清理失效套接字，Emacs 不启动或停止 Go。
+- 选择 Go JSON-RPC 2.0 库时，核对并记录许可证、Go 版本，以及 Content-Length 封装、双向请求、超时和取消行为；若使用自建薄协议层，同样通过上述验收。
+
+## Memo RPC 连接与请求生命周期验收（D121，待实现）
+
+- Emacs 连接后先发送 `memo/initialize`，版本为 1 时 Go 返回服务信息并视为握手成功；请求不支持的版本或缺失版本字段时 Go 返回错误，Emacs 明确报告不兼容，不发送业务请求。握手不依赖 LSP。
+- 握手成功后 Emacs 发送 `memo/reportOpenFiles`。清单包含当前打开文件的基础 Buffer 绝对访问路径，按真实路径去重，保留符号链接原路径，不包含无文件 Buffer 和间接 Buffer 重复项；Go 解析真实路径并按 D114 处理异常。Go 返回空对象。
+- 握手和清单上报均成功后连接才就绪，Emacs 才发送业务请求。模拟重连时，每次重新握手并重新上报，不沿用旧连接状态；握手或清单上报失败时保持未就绪并重连。
+- 模拟 D102 等待中的请求被 Emacs 超时或用户取消，Emacs 发送 `memo/cancel` 并携带请求 ID；Go 停止等待且不执行修改，迟到响应被 Emacs 丢弃；其他请求和连接不受影响。
+- 将 Go 等待默认值设为 2 秒：文档版本未就绪时到时限返回同步未完成，不消耗 D92 自动重试次数；Emacs 请求默认超时 10 秒。将请求或 Go 等待改为更短值或更高版本推进时，均按新配置和 D102 停止条件生效。
+
+## Memo RPC 服务与重连验收（D122，待实现）
+
+- systemd 用户服务启动 Go 前台进程；Emacs 退出或不连接时服务继续运行，Emacs 不启动或停止 Go。启用/禁用服务不依赖 socket activation。向 Go 发送 SIGTERM 后优雅退出并清理自己创建的套接字，日志进入标准错误/journald。
+- 套接字路径按 `MEMO_RPC_SOCKET` 优先、否则 `${XDG_RUNTIME_DIR}/memo/memo.sock` 解析；变量缺失且无覆盖时两边明确报错。Go 创建的目录权限为 `0700`、套接字权限 `0600`。已有活动服务时重复启动被拒绝；失效套接字可被清理后重新监听；权限或路径异常时报错且不自动删除。Emacs 使用相同路径规则且不创建套接字。
+- 在 Memo RPC 正常且 LSP 有效时关闭套接字：Emacs 标记未就绪，在途业务请求失败且不排队；重连后不自动重放旧请求，LSP 会话继续有效。后台按指数退避重试，成功后重新握手并上报打开清单，恢复业务能力；重连期间业务调用明确返回不可用。
+- 两个 Memo RPC 客户端分别上报打开清单。任一客户端或 LSP 认定文件打开或状态未知时，独立写盘被禁止；一个客户端断开只移除其清单，若另一来源仍打开则继续保护。所有来源均确认未打开后才允许独立校验写入；后到的清单不会把已有就绪 Live 快照的文档退回等待同步状态。
+
+## LSP 端点验收（D123，待实现）
+
+- Go 服务同时监听 Memo RPC 套接字和 LSP 套接字，默认路径分别为 `${XDG_RUNTIME_DIR}/memo/memo.sock` 和 `${XDG_RUNTIME_DIR}/memo/lsp.sock`，分别可由 `MEMO_RPC_SOCKET`、`MEMO_LSP_SOCKET` 覆盖。LSP 套接字沿用 `0700`/`0600` 权限、失效套接字检查、重复启动拒绝和退出清理规则；Emacs 只连接不创建。
+- Eglot 使用 `(eglot-lsp-server . (:process FUNCTION))` 公开 CONTACT 形式连接已有 Go 服务；`FUNCTION` 通过本地套接字建立进程连接。服务未启动时 Eglot 报告连接失败，不启动 Go 服务。Eglot 无需修改源码或使用 Advice。
+- 连接成功后标准 LSP 流程正常完成 `initialize`、`initialized` 和 `didOpen`。多个 LSP 客户端连接并存，各自维护独立文档会话和打开批次；其中一个发送 `shutdown`/`exit` 只结束该连接，Go 服务、其他 LSP 连接和 Memo RPC 连接继续运行。
+- Go 重启后，Eglot 重新连接 LSP 套接字并按标准流程发送 `didOpen`，恢复完整 Buffer 和版本。
+
+## Go 后端模块与切片验收（D124，待实现）
+
+- 结构检查：Go 服务保持单进程；`domain` 不导入 transport、JSON-RPC 或 Eglot 相关包；`document`、`index` 不依赖具体领域业务类型；存储、文件系统、`emacsclient` 和外部服务通过接口或适配器隔离；不存在模块循环依赖。
+- S1 进程与双协议骨架：前台服务启动两个 Unix 套接字；`memo/initialize`、`memo/reportOpenFiles`、`memo/cancel`、断线重连和 Eglot `:process` LSP 连接均可独立工作；一个连接断开不影响服务、另一协议连接和其他客户端。
+- S2 只读索引与领域查询：真实 Org 样例的 Saved 查询结果符合预期；增量更新与全量重建等价；覆盖状态正确区分完整、过期、不完整和尚未就绪。
+- S3 文档 Live 协作与 Eglot 适配：完成 D37、D38、D101、D103、D105、D116–D119 对应验收，跨协议 Live 快照、版本等待、立即发送和全文恢复一致。
+- S4 写入安全闭环：单目标修改 D87–D96、令牌回写、批量分组/部分成功/撤销恢复 D97–D101 和跨文件保存 D47，均满足只写一次、保留草稿、冲突拒绝和回滚报告。
+- S5 存储隔离、重建与外部适配：清空派生索引后从原始数据重建得到一致结果；索引失败不阻止原文保存；外部适配遵循授权边界。
+
+## S1 进程与协议骨架验收（D125，待实现）
+
+- 前台服务同时创建 Memo RPC 和 LSP 两个 Unix 套接字；目录权限 `0700`、套接字 `0600`。配置按命令行参数 > 环境变量 > `${XDG_RUNTIME_DIR}/memo/...` 生效；XDG 变量缺失且无覆盖时启动报错。活动服务存在时拒绝重复启动；失效套接字可清理；权限或路径异常不自动删除；SIGTERM 退出后清理本进程创建的套接字。
+- 公共 JSON-RPC 层使用 UTF-8 JSON 和 Content-Length 封装；支持数字/字符串请求 ID 并保留响应类型；标准错误码正确；同一连接通知按接收顺序处理，慢请求不阻塞后续通知；请求并发执行的响应可乱序但按 ID 关联；消息超限时关闭连接。
+- Memo RPC：`memo/initialize` 对版本 1 返回协议版本和服务器信息，其他版本返回 `-32602` 且 `data` 包含支持版本；`memo/reportOpenFiles` 拒绝非绝对路径，按连接保存清单并返回 `{}`；`memo/cancel` 能取消在途请求且不执行后续动作；断线客户端不影响其他连接和 LSP。
+- LSP：`initialize` 返回 `positionEncoding: "utf-32"`、`textDocumentSync: {openClose: true, change: 2, save: true}` 和服务信息；Eglot 使用公开 `:process` CONTACT 连接成功并完成 `initialized`、`didOpen`；`didChange`/`didClose`/`didSave` 在连接内保持版本顺序；`shutdown`/`exit` 只关闭当前连接，服务和其他连接继续运行。
+- 结构约束：S1 不包含 document/index/domain/storage 业务实现，transport 不包含业务规则，`internal/jsonrpc` 可被 LSP 与 Memo RPC 两端复用；Go 基线保持 Go 1.23.4，不因引入 JSON-RPC 库而提高。
+
 ## 断线后按文档限制写入验收（D106，待验证）
 
 - work.org 有未保存草稿，LSP 异常断开，Memo RPC 保持连接。Saved 查询仍按已保存内容返回。尝试修改 work.org 时报告打开状态未知，磁盘原文与草稿均保持不变。另一份确认未打开的独立文件仍可校验后写入。
@@ -271,4 +342,4 @@ Saved 列表来自 work.org V10，未返回正文。操作需要比较正文，�
 - 按 D78 分别反馈保存和索引更新结果。保存成功后，Saved 查询可暂时返回旧版本，更新失败时提示结果可能过期或不完整。Go 更新索引成功后通知任务列表和时间线刷新。
 - CLI 和后台定时任务默认只读取 Saved，不意外取得 Emacs Buffer 的草稿。
 
-[现有 memo](../current-architecture.md) 的 EPC 双向调用可作为对照，不预设新协议。验证取消、过期响应、服务重启和原 Buffer 失效；例如查询返回时原文已关闭，不应把引用插到当前恰好获得焦点的其他文档。哪些外部调用真正需要反向请求，仍待实际用例确认。
+[现有 memo](../current-architecture.md) 的 EPC 双向调用可作为对照，不预设新协议。验证取消、过期响应、服务重启和原 Buffer 失效；例如查询返回时原文已关闭，不应把引用插到当前恰好获得焦点的其他文档。哪些外部调用真正需要反向请求，仍待实际用例确认。Memo RPC 的编码与传输方案见 D120，技术细节见[技术方案：Memo RPC 协议](rpc.md)。

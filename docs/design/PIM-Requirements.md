@@ -277,11 +277,12 @@
   *决策*：D31、D32；*验收*：[中断与续接](workflows/resumption.md)、[工作空间](workflows/workspaces.md)。
 
 - **R-INT-03 · Elisp 与 Go 分工**  
-  Elisp 负责交互式工作流、工作空间、视图和 Org 原生编辑；Go 负责信息模型、业务规则、查询与聚合、复杂数据处理、外部数据适配和后台自动化。Go 同时提供基础业务能力和按需组合能力，两者共享业务规则，返回值不绑定页面布局。  
-  *决策*：D02、D33–D35；*验收*：[工作流分工](technical/interaction.md#工作流分工验收d34)。
+  Elisp 负责交互式工作流、工作空间、视图和 Org 原生编辑；Go 负责信息模型、业务规则、查询与聚合、复杂数据处理、外部数据适配和后台自动化。Go 同时提供基础业务能力和按需组合能力，两者共享业务规则，返回值不绑定页面布局。Go 后端保持单进程，逻辑模块按传输、文档服务、索引、领域、用例编排、存储和适配器划分，具体边界与验证切片见 D124。
+  *决策*：D02、D33–D35、D124；*验收*：[工作流分工](technical/interaction.md#工作流分工验收d34)、[Go 后端模块与切片](technical/interaction.md#go-后端模块与切片验收d124待实现)。
 
 - **R-INT-04 · 独立本地服务与通信边界**  
   Go 作为独立的本地常驻服务，由操作系统负责启动、停止和重启；Emacs Daemon 独立连接，退出时不停止 Go，连接失败时不自行启动 Go。文档协作通过 LSP 同步文档并接收编辑请求，业务能力通过独立 Memo RPC 会话调用；业务连接不依赖 LSP 初始化或当前 Buffer。Go 可独立编辑未打开的 Org 文件，并与 Emacs 协调已打开文档的写入。  
+  业务 Memo RPC 使用 JSON-RPC 2.0、UTF-8 JSON 和 Content-Length 封装，经本机 Unix 域套接字传输；Go 服务负责创建、监听和清理套接字，Emacs 仅作为客户端连接。Emacs 复用内置 `jsonrpc.el`，Go 优先采用成熟 JSON-RPC 2.0 实现；方法使用 `memo/` 命名空间，协议错误遵循标准错误对象，业务错误细节放在 `error.data`。一个服务监听套接字支持多个客户端，单连接断开不影响其他连接和 LSP。连接建立后先以 `memo/initialize` 协商版本，成功后以 `memo/reportOpenFiles` 上报当前打开的基础 Buffer 文件清单；两者都成功后连接才就绪。请求可通过 `memo/cancel` 取消，D102 首版默认 Go 等待 2 秒、Emacs 请求超时 10 秒，均可配置。服务由 systemd 用户服务等进程管理者启动和重启，Go 前台运行，不使用 socket activation；LSP 端点使用独立 Unix 套接字 `${XDG_RUNTIME_DIR}/memo/lsp.sock`（可由 `MEMO_LSP_SOCKET` 覆盖），Eglot 通过公开 `:process` CONTACT 连接已有 Go 服务。Emacs 断线后指数退避重连，不排队重放旧请求；多客户端打开清单按连接保存并取并集保护。
   关闭或重开文档、断线重连后，旧会话的任务及结果不得影响新文档。首版复用标准 LSP 生命周期，由 Go 内部维护打开批次。
 
   Memo RPC 断开时保留可用的 LSP 文档协作。LSP 断开但 RPC 可用时，对原先仍打开的文档允许 Saved 查询，暂停写入。重新同步或确认已关闭后按对应状态处理。其他独立文档不受影响。
@@ -300,7 +301,9 @@
 
   间接 Buffer 与基础 Buffer 共享文档身份和完整内容。两种打开文件清单均按基础 Buffer 的真实文件路径去重，保留各视图的独立显示状态。每份文档只由基础 Buffer 建立一个 Eglot 文档会话；间接 Buffer 的编辑由基础 Buffer 以单一递增版本同步，当前采用全文回退，未来目标为增量归并。
 
-  *决策*：D36–D39、D105–D116；*验收*：[间接 Buffer](technical/interaction.md#间接-buffer-验收d115待验证)、[间接 Buffer 编辑同步](technical/interaction.md#间接-buffer-编辑同步验收d116待实现)、[路径异常处理](technical/interaction.md#路径异常处理验收d114待验证)、[真实路径匹配](technical/interaction.md#真实路径匹配验收d113待验证)、[原生检测清单](technical/interaction.md#原生检测清单验收d112待验证)、[原生文件检测](technical/interaction.md#原生文件检测验收d111待验证)、[协作失效](technical/interaction.md#协作失效验收d110待验证)、[环境检测](technical/interaction.md#环境检测验收d109待验证)、[启动写入限制](technical/interaction.md#启动写入限制验收d108待验证)、[重启后清单上报](technical/interaction.md#重启后清单上报验收d107待验证)、[断线后按文档限制写入](technical/interaction.md#断线后按文档限制写入验收d106待验证)、[文档重开](technical/interaction.md#文档重开验收d105待验证)、[独立运行](technical/interaction.md#独立运行验收d36)、[通信边界](technical/interaction.md#通信边界与验收d39)、[文档同步](technical/documents.md#同步验收d38)。
+  每次打开批次由 Go 生成文档会话令牌并在同一 LSP 连接下发给 Emacs。Live 业务请求和编辑回写携带令牌；旧令牌在关闭、重开或断线重连后失效，即使 URI 和版本相同也不得继续执行。令牌通过 `memo/documentSession` 通知下发；编辑回写使用 `memo/applyEdit` 请求，携带令牌和单份文档的标准 WorkspaceEdit，返回是否应用及失败原因。Eglot 内部接口依赖集中封装在独立适配模块，其他模块不直接访问内部变量和函数。适配模块统一提供立即发送待同步编辑、整体撤销后全文恢复、间接视图全文标记与归一化、令牌编辑应用，并复用基础 Buffer 的 Eglot 调度。
+
+  *决策*：D36–D39、D105–D125；*验收*：[S1 进程与协议骨架](technical/interaction.md#s1-进程与协议骨架验收d125待实现)、[LSP 端点](technical/interaction.md#lsp-端点验收d123待实现)、[Memo RPC 服务与重连](technical/interaction.md#memo-rpc-服务与重连验收d122待实现)、[Memo RPC 连接与请求生命周期](technical/interaction.md#memo-rpc-连接与请求生命周期验收d121待实现)、[业务 RPC 协议](technical/interaction.md#业务-rpc-协议验收d120待实现)、[文档会话令牌](technical/interaction.md#文档会话令牌验收d117待实现)、[令牌协议与适配模块](technical/interaction.md#令牌协议与适配模块验收d118待实现)、[适配模块同步操作](technical/interaction.md#适配模块同步操作验收d119待实现)、[间接 Buffer](technical/interaction.md#间接-buffer-验收d115待验证)、[间接 Buffer 编辑同步](technical/interaction.md#间接-buffer-编辑同步验收d116待实现)、[路径异常处理](technical/interaction.md#路径异常处理验收d114待验证)、[真实路径匹配](technical/interaction.md#真实路径匹配验收d113待验证)、[原生检测清单](technical/interaction.md#原生检测清单验收d112待验证)、[原生文件检测](technical/interaction.md#原生文件检测验收d111待验证)、[协作失效](technical/interaction.md#协作失效验收d110待验证)、[环境检测](technical/interaction.md#环境检测验收d109待验证)、[启动写入限制](technical/interaction.md#启动写入限制验收d108待验证)、[重启后清单上报](technical/interaction.md#重启后清单上报验收d107待验证)、[断线后按文档限制写入](technical/interaction.md#断线后按文档限制写入验收d106待验证)、[文档重开](technical/interaction.md#文档重开验收d105待验证)、[独立运行](technical/interaction.md#独立运行验收d36)、[通信边界](technical/interaction.md#通信边界与验收d39)、[文档同步](technical/documents.md#同步验收d38)。
 
 - **R-INT-05 · Saved/Live 与写前校验**  
   全局业务查询默认使用 Saved 文档及持久化索引；依赖当前编辑内容的操作必须显式指定文档会话和版本读取 Live 快照。Saved 与 Live 结果不得在未标示来源和版本时混用。基于查询结果修改原文前必须重新校验目标当前状态与版本；校验不通过时拒绝或要求刷新重试，不得套用旧查询结果写入。普通单目标修改须绑定目标身份、来源文档、读取模式、读取时的文档版本及操作所需的业务前提，Live 还须绑定文档会话。无关文档导致的查询结果变化不应阻止修改。\
@@ -354,8 +357,8 @@
 | **NFR-02** | **数据可控与可恢复** | 使用可读、开放格式，可备份、迁移、重建索引；Org 原文和独立业务原始记录与派生索引物理隔离，保留必要原始数据和配置即可清空重建索引，换机无需迁移旧索引。（D10、D77） |
 | **NFR-03** | **保存优先与最终一致性** | 原始数据保存成功即可确认，不等待 Go 更新索引；索引故障不得阻止原文保存。失败时保留上次成功结果并报告过期/覆盖缺口，允许重试；全量重建期间保留可用旧索引，就绪后协调切换。（D78、D82、D83） |
 | **NFR-04** | **可追溯性** | 已保存的 AI 会话保留实际提交材料和原始回复；关系记录声明来源，统一查询说明方向、类型和依据；索引可从原始记录重建且不丢失业务事实。（D45、D60、D76、D77） |
-| **NFR-05** | **可替换与可维护** | 插件按工作流适配程度保留或替换，允许新旧能力共存；常见工作流可局部修改、独立调试和测试；不要求一次迁移所有用法。全系统优先复用标准协议、成熟实现与公开接口，必要的内部接口依赖集中封装。（D02、D10、D33、D34、D104） |
-| **NFR-06** | **编辑安全与多入口一致** | 不因数据库或索引更新覆盖未保存编辑；文档写入执行版本校验，冲突时拒绝或要求刷新；同一记录在不同入口保持一致的归属和操作结果，不重复计入独立记录。（D37、D38、D40、D47、D56、D67、D87–D103、D105–D116） |
+| **NFR-05** | **可替换与可维护** | 插件按工作流适配程度保留或替换，允许新旧能力共存；常见工作流可局部修改、独立调试和测试；不要求一次迁移所有用法。全系统优先复用标准协议、成熟实现与公开接口，必要的内部接口依赖集中封装。（D02、D10、D33、D34、D104、D118、D119、D120、D125） |
+| **NFR-06** | **编辑安全与多入口一致** | 不因数据库或索引更新覆盖未保存编辑；文档写入执行版本校验，冲突时拒绝或要求刷新；同一记录在不同入口保持一致的归属和操作结果，不重复计入独立记录。（D37、D38、D40、D47、D56、D67、D87–D103、D105–D125） |
 | **NFR-07** | **隐私与授权** | Day One 数据不导入、不同步；AI 默认只接收用户确认过的材料；自动查库、外发和工具执行的授权在 A1–A3 决定前不默认开放。（D06、D09） |
 | **NFR-08** | **中文与输入体验** | 支持中文、中英混排、标点、emoji 与缩窄 Buffer；输入时防抖、忽略过期结果，后台任务不打断编辑或抢焦点。（PIM v0.1 第 5.2 节、D38） |
 

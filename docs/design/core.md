@@ -91,7 +91,7 @@
 | Go 索引服务 | 维护来源已索引版本、过期/不可用事实、解析与提交版本校验、全量重建协调 | 承诺具体 UI 展示 |
 | 外部适配与自动化 | AI 会话与模型调用、材料服务、文件监听/扫描、后台任务 | 未经授权查询全库或执行命令 |
 
-> L4 阶段将确定 Go 后端的具体模块边界和职责归属（D84），当前只定义以上逻辑责任。
+> L4 阶段由 D124 确定 Go 后端模块边界和验证切片：单进程 Go 服务按 transport、document、index、domain、app/operation、storage 和 adapter 划分，详情见 [technical/backend.md](technical/backend.md)。
 
 ### 3.3 架构原则
 
@@ -222,7 +222,8 @@
 | 运行与环境 | 图形 Emacs + Daemon；Elisp 编排交互，Go 负责业务规则与后台自动化；Go 独立常驻 | D01、D02、D33–D36 |
 | 能力接口 | Go 同时提供基础能力和组合能力，共享业务规则，返回值不绑定页面 | D35 |
 | 文档协作 | Go 可编辑未打开文件，已打开文档由 Emacs 按版本应用局部修改；增量同步、全量恢复、按需解析 | D37、D38 |
-| 通信边界 | LSP 负责文档协作；Memo RPC 独立运行；业务连接不依赖 LSP | D39 |
+| 通信边界 | LSP 负责文档协作；Memo RPC 独立运行；业务连接不依赖 LSP | D39、D120、D121、D122、D123、D125 |
+| 后端模块 | 单进程 Go 服务，按 transport、document、index、domain、app、storage、adapter 分层；按 S1–S5 验证 | D124 |
 | 读取语义 | 全局查询用 Saved；依赖编辑内容显式用 Live，并携带会话与版本 | D40 |
 | 节点模型 | 所有标题统一为 Node；内部 NodeID/FileID 可变，长期身份用 Org ID；按需补写，扫描只读 | D41–D43、D46 |
 | 来源与引用 | File/Node 分别建模，统一 SourceRef；区分 Selection、Reference、Snapshot；跨文件按状态保存 | D44、D45、D47 |
@@ -262,9 +263,11 @@
 - **覆盖状态**：索引服务维护来源已索引版本与过期/不可用事实；领域查询按本次查询涉及的来源汇总完整/不完整状态；Elisp 决定展示方式（D85）。
 - **重建期间**：有可用旧索引时继续提供 Saved 查询，报告正在重建及已知覆盖缺口；无可用旧索引时明确报告索引尚未就绪，不把空结果当作无记录（D82）。
 
-首版由 Go 文档服务在每次 `didOpen` 时建立新批次，结合 LSP 连接、URI 和版本识别 Live 快照。关闭或断线使对应批次失效，旧任务结果不得发布到新批次。沿用标准 LSP 消息，暂不引入额外会话 ID 协议。跨连接迟到且尚未绑定批次的请求仍需专项验证（D105）。
+首版由 Go 文档服务在每次 `didOpen` 时建立新批次，结合 LSP 连接、URI、打开批次和版本识别 Live 快照。关闭或断线使对应批次失效，旧任务结果不得发布到新批次。Go 在每次 `didOpen` 生成文档会话令牌并通过 `memo/documentSession` 自定义通知下发；Live 业务请求携带令牌，编辑回写通过 `memo/applyEdit` 请求携带令牌和单份文档 WorkspaceEdit，旧令牌或不匹配当前批次的请求立即拒绝（D105、D117、D118）。所有 Eglot 内部接口依赖集中封装在独立适配模块（D104、D118）；适配模块统一提供立即发送、撤销后全文恢复、间接视图全文回退和令牌编辑应用（D119）。
 
 Go 优先通过 `emacsclient` 执行固定 Elisp 表达式和可用的 Memo 专用函数，检测环境并诊断故障。检测有超时，不自动启动 Emacs。库可发现、已加载和功能就绪分别判断。日常通信仍走 LSP 和 Memo RPC（D109）。
+
+业务 Memo RPC 使用 JSON-RPC 2.0、UTF-8 JSON 和 `Content-Length` 封装，经本机 Unix 域套接字传输；Go 负责创建和清理套接字，Emacs 复用内置 `jsonrpc.el` 作为客户端（D120）。连接建立后通过 `memo/initialize` 协商版本，再以 `memo/reportOpenFiles` 上报打开的基础 Buffer 文件清单，均成功后才就绪；请求可用 `memo/cancel` 取消，D102 首版等待默认 Go 2 秒、Emacs 10 秒（D121）。Go 由 systemd 用户服务等进程管理者前台运行，不使用 socket activation；套接字默认 `${XDG_RUNTIME_DIR}/memo/memo.sock`，可由 `MEMO_RPC_SOCKET` 覆盖。Emacs 断线后指数退避重连且不重放旧请求；多客户端打开清单按连接保存并取并集保护（D122）。LSP 端点使用独立 Unix 套接字 `${XDG_RUNTIME_DIR}/memo/lsp.sock`，可由 `MEMO_LSP_SOCKET` 覆盖；Eglot 通过公开 `:process` CONTACT 连接已有 Go 服务，`shutdown`/`exit` 只结束当前连接（D123）。Go 侧 JSON-RPC 底层采用 `sourcegraph/jsonrpc2 v0.2.5`，由 `internal/jsonrpc` 封装通知有序、请求并发和取消；S1 最小包结构与协议行为见 D125。
 
 启动与运行期间均优先利用现有协作能力。Memo RPC 断开不影响有效的 LSP 文档会话。LSP 断开而 RPC 可用时按文档状态保护待恢复的文件。两条连接均断开时通过 `emacsclient` 核实文件是否打开。Memo 未加载或专用检测函数不可用时，通过一次固定 Elisp 调用获取全部打开文件清单。本次操作的所有目标共用该清单，后续操作需要原生检测时重新获取（D112）。已打开的文件暂停写入，确认未打开的文件可独立校验写入。原生检测也失败或服务不可达时按 D110 独立运行（D111）。
 
@@ -335,7 +338,7 @@ Go 按文档分组，在各组的同一快照上逐项校验，合并可执行�
 | 保存可靠性 | 原文保存与索引更新解耦；索引失败不回滚保存；旧索引保留并报告过期 | D78 |
 | 最终一致性 | 通知 + 定期扫描/核对兜底；按来源校验版本提交；重建双索引切换 | D79–D83 |
 | 可恢复性 | 原始数据与派生索引物理隔离；必要时可清空重建；换机不迁移旧索引 | D77 |
-| 编辑安全 | 版本校验、局部修改、未保存 Buffer 保留、写前独立校验 | D37、D38、D40、D47、D87–D103、D105–D116 |
+| 编辑安全 | 版本校验、局部修改、未保存 Buffer 保留、写前独立校验 | D37、D38、D40、D47、D87–D103、D105–D125 |
 | 查询可信度 | 查询结果附带覆盖状态；Saved/Live 语义分离；不把空结果当完整结果 | D40、D82、D85 |
 | 语义一致性 | 统一节点模型、KindPolicy、结构关系当前树计算、来源唯一 | D41、D52、D57、D59、D60 |
 | 可追溯性 | 稳定 Org ID、SourceRef、快照、来源关系索引、会话材料快照 | D42–D46、D60、D76 |
@@ -348,6 +351,8 @@ Go 按文档分组，在各组的同一快照上逐项校验，合并可执行�
 |---|---|
 | 文档同步、节点索引、身份、内容范围、关系链接、重建与一致性验收 | [technical/documents.md](technical/documents.md) |
 | Emacs 交互、Elisp/Go 分工、通信边界、读取语义、写入前校验 | [technical/interaction.md](technical/interaction.md) |
+| Memo RPC 协议、传输、实现选择与验证 | [technical/rpc.md](technical/rpc.md) |
+| Go 后端模块边界、依赖方向和验证切片 | [technical/backend.md](technical/backend.md) |
 | AI 会话、来源记录、授权边界、材料服务集成 | [technical/integrations.md](technical/integrations.md) |
 | 文档同步与 Org 编辑调研 | [go-document-research.md](technical/go-document-research.md)、[emacs-document-research.md](technical/emacs-document-research.md) |
 | Go AI 交互与框架调研 | [go-ai-research.md](technical/go-ai-research.md) |
@@ -364,4 +369,4 @@ Go 按文档分组，在各组的同一快照上逐项校验，合并可执行�
 ## 9. 未决问题与阶段状态
 
 - 所有待确认问题集中见[开放问题与待定事项](open-questions.md)。
-- 当前处于 L4 后端架构设计阶段（D84），已确认普通单目标修改请求的校验依据及转入 Live 重试的条件、比较范围、原版本读取方式、重试上限、职责分工、确认期间的变化处理、结构化确认结果及按需查看差异的规则（D88–D96），以及批量修改的目标范围、部分成功、文档分组、组内撤销与 Live 恢复规则（D97–D101）。Live 查询和修改共用主动发送与版本等待规则（D102、D103）。间接 Buffer 编辑同步采用基础 Buffer 单会话和当前全文回退（D116）。详见[架构讨论续接](handoff.md)。
+- 当前处于 L4 后端架构设计阶段（D84），已确认普通单目标修改请求的校验依据及转入 Live 重试的条件、比较范围、原版本读取方式、重试上限、职责分工、确认期间的变化处理、结构化确认结果及按需查看差异的规则（D88–D96），以及批量修改的目标范围、部分成功、文档分组、组内撤销与 Live 恢复规则（D97–D101）。Live 查询和修改共用主动发送与版本等待规则（D102、D103）。间接 Buffer 编辑同步采用基础 Buffer 单会话和当前全文回退（D116）。文档重开后的跨连接请求与回写通过文档会话令牌校验（D105、D117、D118）；D101、D103、D116 的 Eglot 同步操作统一经适配模块执行（D119）。业务 Memo RPC 采用 JSON-RPC 2.0 与 Unix 域套接字（D120）；连接握手、重连清单、取消和等待时限见 D121；服务管理、套接字配置、断线恢复和多客户端清单合并见 D122；LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有服务（D123）；Go 后端模块边界和 S1–S5 验证切片见 D124；S1 包结构、JSON-RPC 封装和最小协议行为见 D125。详见[架构讨论续接](handoff.md)。

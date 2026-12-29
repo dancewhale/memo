@@ -1,13 +1,13 @@
 # 架构讨论续接
 
-更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D116**。迄今的讨论以设计和验证为主，尚未进入重构实施。
+更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D125**。迄今的讨论以设计和验证为主，尚未进入重构实施。
 
 ## 新会话先读
 
 1. [需求基线](PIM-Requirements.md) 与[核心总体架构](core.md)。
-2. [决策登记表](decisions.md) 查看 D01–D116，重点看第 1、2、3、9 节的运行架构、信息模型与索引一致性。
+2. [决策登记表](decisions.md) 查看 D01–D125，重点看第 1、2、3、9 节的运行架构、信息模型与索引一致性。
 3. [开放问题](open-questions.md) 查看尚未决定的事项。
-4. 按议题查阅[文档、索引与查询](technical/documents.md)、[交互与可编程扩展](technical/interaction.md)、[问题工作流](workflows/questions.md)、[AI 工作流](workflows/ai.md) 等。
+4. 按议题查阅[文档、索引与查询](technical/documents.md)、[交互与可编程扩展](technical/interaction.md)、[Memo RPC 协议](technical/rpc.md)、[Go 后端模块与验证切片](technical/backend.md)、[问题工作流](workflows/questions.md)、[AI 工作流](workflows/ai.md) 等。
 5. [现状快照](current-architecture.md) 只用于了解旧实现和评估复用；[归档](archive/2026-12-28-v0/)保存重构前文档。
 
 ## 接续时要保留的边界
@@ -41,7 +41,7 @@
 | Live 同步等待 | Go 在调用内有限等待指定会话和版本的快照就绪。会话变化或版本超前拒绝旧请求。可取消，超时返回同步未完成，不消耗业务重试次数。 | D102 |
 | 社区组件 | 全系统优先复用标准协议、成熟实现与公开接口。先验证缺口，必要的内部接口依赖集中封装。优先自带 Eglot，评估 D101、D103 的接入成本。 | D104 |
 | 主动发送 | 日常可合并增量。Live 请求前发送相关文档的待处理编辑，再按对应会话和版本发出业务 RPC，无需独立确认。Saved 查询无需主动发送。 | D103 |
-| 文档生命周期 | 复用标准 LSP，Go 内部按连接、URI、打开批次和版本识别快照。暂不增加会话 ID 协议。跨连接迟到请求与在途回写仍待验证。 | D105 |
+| 文档生命周期 | 复用标准 LSP，Go 内部按连接、URI、打开批次和版本识别快照。跨连接迟到请求与在途回写通过文档会话令牌校验。 | D105、D117 |
 | 异常断线 | LSP 断开而 RPC 仍可用时保护待恢复的文档。RPC 断开不影响有效的 LSP 文档会话。 | D106、D110 |
 | 重启恢复 | Memo RPC 重连时 Emacs 上报当前打开的 Org 文件清单。清单中尚未同步的文件禁止直接写盘，标准 LSP 同步恢复 Live 内容。 | D107 |
 | 启动写入限制 | 启动与运行期间采用相同的协作判断。完全失去协作后无需证明 Daemon 已退出。 | D108、D110 |
@@ -53,10 +53,19 @@
 | 路径异常 | 目标路径解析失败则拒绝修改，不自动重建已删除文件。清单异常单独报告，无法排除关联时暂停对应目标的独立写入，明确无关的目标继续校验。 | D114 |
 | 间接 Buffer | 共用基础文档身份与完整文本，清单按真实路径去重。Emacs 独立管理各视图。 | D115 |
 | 间接 Buffer 同步 | 基础 Buffer 唯一 Eglot 文档会话与单一版本流；间接编辑当前以递增版本全文同步，未来目标为增量归并。 | D116 |
+| 文档会话令牌 | Go 每次 didOpen 生成令牌并通过自定义 LSP 通知下发；Live 请求和编辑回写携带并校验令牌，旧批次即使 URI 和版本相同也失效。 | D117 |
+| 令牌协议与适配 | `memo/documentSession` 下发令牌，`memo/applyEdit` 携带令牌单文档回写；Eglot 内部依赖集中封装在独立适配模块。 | D118 |
+| 适配模块操作 | 立即发送待同步编辑、撤销后全文恢复、间接视图全文回退和令牌编辑应用集中封装；内部接口清单固定并做兼容检查。 | D119 |
+| 业务 RPC 协议 | JSON-RPC 2.0 + UTF-8 JSON + Content-Length 封装，经 Unix 域套接字传输；Emacs 复用 jsonrpc.el，Go 用成熟 JSON-RPC 库。 | D120 |
+| RPC 连接与取消 | `memo/initialize` 握手与版本协商，`memo/reportOpenFiles` 重连上报，`memo/cancel` 取消；D102 默认 Go 等待 2 秒、Emacs 请求 10 秒，可配置。 | D121 |
+| 服务与重连 | systemd 用户服务运行 Go 前台进程；统一套接字路径解析；断线指数退避且不重放旧请求；多客户端清单取并集保护。 | D122 |
+| LSP 端点 | 独立 Unix 套接字 `lsp.sock`（`MEMO_LSP_SOCKET` 覆盖）；Eglot 通过公开 `:process` CONTACT 连接已有 Go 服务；`shutdown`/`exit` 只结束当前连接。 | D123 |
+| 后端模块与切片 | 单进程 Go 模块边界和依赖方向；按 S1 协议骨架、S2 只读索引、S3 文档 Live 协作、S4 写入安全、S5 存储重建与适配推进。 | D124 |
+| S1 骨架细化 | `sourcegraph/jsonrpc2 v0.2.5` + `internal/jsonrpc`；最小包目录、配置优先级、套接字规则、最小 LSP/RPC 方法与原型验收。 | D125 |
 
 ## 下一轮建议
 
-L4-31 间接 Buffer 编辑同步已完成调研并确认设计（D116）：当前采用基础 Buffer 唯一文档会话、间接编辑全文回退同步，未来目标为增量归并。建议下一步接续 **D105 的跨连接验证**，见[文档重开验收](technical/interaction.md#文档重开验收d105待验证)。间接 Buffer 适配的识别覆盖范围、同步触发细节和性能可在实现设计中继续明确。
+D125 已细化 S1 进程与双协议骨架。建议下一步可按 S1 搭建最小原型并用 Emacs `jsonrpc.el` 与 Eglot 联调；或者继续讨论 S2 的 Org 解析器范围与统一 Node 索引原型设计，为只读查询切片做准备。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 
