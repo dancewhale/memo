@@ -24,8 +24,10 @@
 (defvar memo-ui-tasks-buffer "*Memo Tasks*")
 (defvar memo-ui-timeline-buffer "*Memo Timeline*")
 (defvar memo-ui-coverage-buffer "*Memo Coverage*")
+(defvar memo-ui-candidates-buffer "*Memo Candidates*")
 
 (defvar-local memo-ui--tasks nil "Hash orgId -> task plist.")
+(defvar-local memo-ui--candidates nil "Hash key -> candidate info plist.")
 (defvar-local memo-ui--tasks-filter nil "Tasks view filter plist.")
 (defvar-local memo-ui--timeline-filter nil)
 
@@ -183,12 +185,116 @@
   (interactive)
   (memo-ui-tasks-apply-filter nil (get-buffer-create memo-ui-tasks-buffer)))
 
+;;; Candidates view
+
+(define-derived-mode memo-ui-candidates-mode tabulated-list-mode "Memo-Candidates"
+  "Major mode for Memo task/project candidates."
+  (setq tabulated-list-format
+        [("State" 10 t)
+         ("Kind" 8 nil)
+         ("Title" 36 t)
+         ("ID" 20 nil)])
+  (setq tabulated-list-padding 2)
+  (setq tabulated-list-sort-key nil)
+  (tabulated-list-init-header))
+
+(define-key memo-ui-candidates-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-candidates-mode-map (kbd "p") #'memo-ui-promote-candidate)
+(define-key memo-ui-candidates-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-candidates-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--candidate-entries (resp)
+  "Build tabulated candidates entries and lookup from RESP."
+  (let ((table (make-hash-table :test #'equal))
+        entries
+        (seq 0))
+    (dolist (pair (list (cons "task" (plist-get resp :taskCandidates))
+                        (cons "project" (plist-get resp :projectCandidates))))
+      (dolist (entry (append (cdr pair) nil))
+        (let* ((want (car pair))
+               (node (plist-get entry :node))
+               (id (or (plist-get node :orgId) ""))
+               (key (if (not (string-empty-p id))
+                        (format "%s:%s" want id)
+                      (format "%s:#%d" want seq)))
+               (row (vector
+                     (or (plist-get node :todoKeyword) "")
+                     want
+                     (or (plist-get node :title) "")
+                     id)))
+          (setq seq (1+ seq))
+          (puthash key (list :entry entry :want want) table)
+          (push (list key row) entries))))
+    (list (nreverse entries) table)))
+
+(defun memo-ui--refresh-candidates (&optional buffer)
+  "Refresh the candidates view in BUFFER."
+  (let* ((resp (memo-rpc-tasks))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-candidates-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-candidates-buffer))))
+         (parsed (memo-ui--candidate-entries resp))
+         (count (+ (length (append (plist-get resp :taskCandidates) nil))
+                   (length (append (plist-get resp :projectCandidates) nil)))))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-candidates-mode)
+        (memo-ui-candidates-mode))
+      (setq memo-ui--candidates (nth 1 parsed))
+      (setq tabulated-list-entries (nth 0 parsed))
+      (setq header-line-format
+            (format "%s | candidates: %d"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    count))
+      (tabulated-list-print t)
+      (goto-char (point-min)))
+    resp))
+
+(defun memo-ui-candidates ()
+  "Open the Memo task/project candidates view."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-candidates-buffer)))
+    (memo-ui--refresh-candidates buf)
+    (pop-to-buffer buf)))
+
+(defun memo-ui--candidate-at-point ()
+  "Return candidate info plist at point in the candidates view."
+  (when (derived-mode-p 'memo-ui-candidates-mode)
+    (let ((key (tabulated-list-get-id)))
+      (and key (gethash key memo-ui--candidates)))))
+
+(defun memo-ui-promote-candidate ()
+  "Promote the candidate at point (requires an existing Org ID)."
+  (interactive)
+  (let* ((info (memo-ui--candidate-at-point))
+         (entry (and info (plist-get info :entry)))
+         (want (and info (plist-get info :want)))
+         (node (and entry (plist-get entry :node)))
+         (file (and entry (plist-get entry :file)))
+         (id (and node (plist-get node :orgId)))
+         (state (and node (plist-get node :todoKeyword))))
+    (unless entry (user-error "No candidate on this line"))
+    (unless (and id (not (string-empty-p id)))
+      (user-error "Candidate has no Org ID; ID generation format is not decided yet"))
+    (let* ((bind (list :operation "node.promote"
+                       :target (list :kind "node" :orgId id)
+                       :realPath (plist-get file :realPath)
+                       :accessPath (plist-get file :accessPath)
+                       :readMode "saved"
+                       :savedHash (plist-get file :contentHash)
+                       :params (list :kind want)
+                       :preconditions (list :expectedState state)))
+           (res (memo-ui--send-bind bind)))
+      (memo-ui--refresh-candidates (get-buffer memo-ui-candidates-buffer))
+      res)))
+
 (defun memo-ui-refresh ()
   "Refresh the current Memo UI buffer."
   (interactive)
   (cond
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
+   ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
    (t (user-error "Not in a Memo UI buffer"))))
 
 ;;; Confirmation and modification
@@ -352,14 +458,18 @@ content when the original basis was unavailable."
 (defun memo-ui-open-entry ()
   "Jump to the Org source of the entry at point."
   (interactive)
-  (let ((file (or (get-text-property (line-beginning-position) 'memo-ui-file)
-                  (ignore-errors
-                    (let ((task (memo-ui--task-at-point)))
-                      (and task (plist-get (plist-get task :file) :realPath))))))
-        (title (or (get-text-property (line-beginning-position) 'memo-ui-title)
+  (let* ((cand (ignore-errors (memo-ui--candidate-at-point)))
+         (cand-entry (and cand (plist-get cand :entry)))
+         (file (or (get-text-property (line-beginning-position) 'memo-ui-file)
                    (ignore-errors
                      (let ((task (memo-ui--task-at-point)))
-                       (and task (plist-get (plist-get task :node) :title)))))))
+                       (and task (plist-get (plist-get task :file) :realPath))))
+                   (and cand-entry (plist-get (plist-get cand-entry :file) :realPath))))
+         (title (or (get-text-property (line-beginning-position) 'memo-ui-title)
+                    (ignore-errors
+                      (let ((task (memo-ui--task-at-point)))
+                        (and task (plist-get (plist-get task :node) :title))))
+                    (and cand-entry (plist-get (plist-get cand-entry :node) :title)))))
     (unless file (user-error "No source file for this line"))
     (let ((buf (find-file-noselect file)))
       (pop-to-buffer buf)

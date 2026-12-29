@@ -124,6 +124,27 @@
                                     (append (plist-get resp :tasks) nil)))))
          "promoted candidate appears as formal task in index")
 
+  ;; Candidates view: cand-1 was promoted, project candidate remains; promote it from view.
+  (memo-ui-candidates)
+  (with-current-buffer memo-ui-candidates-buffer
+    (check (derived-mode-p 'memo-ui-candidates-mode) "candidates mode")
+    (check (not (string-match-p "候选任务" (buffer-string))) "promoted candidate no longer listed")
+    (check (string-match-p "候选项目" (buffer-string)) "project candidate listed")
+    (check (string-match-p "candidates: 1" header-line-format) "candidate count header")
+    (goto-char (point-min))
+    (search-forward "候选项目")
+    (let ((res (memo-ui-promote-candidate)))
+      (check (equal (plist-get res :category) "applied") "promote project candidate applied: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p ":ID: cand-proj-1\n:KIND: project" content)
+           "project candidate KIND written"))
+  (check (wait-until 4 (lambda ()
+                         (let ((resp (memo-rpc-tasks)))
+                           (cl-some (lambda (p)
+                                      (equal (plist-get (plist-get p :node) :orgId) "cand-proj-1"))
+                                    (append (plist-get resp :projects) nil)))))
+         "promoted project candidate appears in project query")
+
   ;; Convert a task to project in place.
   (with-current-buffer (find-file-noselect org-file t)
     (goto-char (point-min))

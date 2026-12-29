@@ -38,6 +38,11 @@ cat >"$org" <<'ORG'
 :ID: cand-1
 :END:
 候选正文
+** PROJ 候选项目
+:PROPERTIES:
+:ID: cand-proj-1
+:END:
+候选项目正文
 ** DOING 第三个任务
 :PROPERTIES:
 :ID: task-3
