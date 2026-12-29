@@ -210,8 +210,32 @@ content when the original basis was unavailable."
                              :basisHash (plist-get basis :hash))))
         (memo-ui--send-bind new-bind)))))
 
+(defun memo-ui--find-base-buffer-for-file (file)
+  "Find an open base buffer visiting FILE by truename."
+  (when (and file (stringp file))
+    (let ((true (ignore-errors (file-truename file))))
+      (when true
+        (cl-find-if
+         (lambda (buf)
+           (and (buffer-live-p buf)
+                (null (buffer-base-buffer buf))
+                (let ((f (buffer-file-name buf)))
+                  (and f (equal (ignore-errors (file-truename f)) true)))))
+         (buffer-list))))))
+
+(defun memo-ui--flush-pending-edits (bind)
+  "Flush pending Eglot edits for the document in BIND before a business RPC (D103)."
+  (when-let* ((file (plist-get bind :realPath))
+              (buf (memo-ui--find-base-buffer-for-file file)))
+    (when (and (fboundp 'memo-eglot-adapter-immediate-send)
+               (memo-eglot-adapter-session-token buf)
+               (fboundp 'eglot-managed-p)
+               (with-current-buffer buf (eglot-managed-p)))
+      (memo-eglot-adapter-immediate-send buf))))
+
 (defun memo-ui--send-bind (bind)
   "Send BIND with memo-rpc-modify and handle the result categories."
+  (memo-ui--flush-pending-edits bind)
   (let* ((res (memo-rpc-modify bind))
          (category (plist-get res :category))
          (reason (plist-get res :reason))
