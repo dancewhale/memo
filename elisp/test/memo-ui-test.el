@@ -246,6 +246,35 @@
                                     (append (plist-get resp :projects) nil)))))
          "fourth task appears in project query")
 
+  ;; D96 diff view rendering and unavailable states.
+  (cl-letf (((symbol-function 'memo-rpc-diff)
+             (lambda (path orig confirm)
+               (list :originalAvailable t :confirmAvailable t
+                     :currentChanged t :currentHash "cur-hash"
+                     :diff "-旧行\n+新行\n"
+                     :confirmContent "新内容"))))
+    (let ((resp (memo-ui-diff org-file "orig-hash" "confirm-hash")))
+      (check (plist-get resp :currentChanged) "diff response current changed")
+      (with-current-buffer memo-ui-diff-buffer
+        (check (derived-mode-p 'memo-ui-diff-mode) "diff mode")
+        (check (string-match-p "original=available confirm=available currentChanged=yes" header-line-format)
+               "diff header")
+        (check (string-match-p "-旧行" (buffer-string)) "diff removed line")
+        (check (string-match-p "+新行" (buffer-string)) "diff added line")
+        (check (string-match-p "new content\\|新内容" (buffer-string)) "diff confirm content"))))
+  (cl-letf (((symbol-function 'memo-rpc-diff)
+             (lambda (&rest _)
+               (list :originalAvailable nil :confirmAvailable t
+                     :currentChanged nil :reason "original-unavailable"
+                     :confirmContent "当前内容"))))
+    (memo-ui-diff org-file "missing-orig" "confirm")
+    (with-current-buffer memo-ui-diff-buffer
+      (check (string-match-p "original=unavailable confirm=available" header-line-format)
+             "diff unavailable header")
+      (check (string-match-p "Reason: original-unavailable" (buffer-string))
+             "diff unavailable reason")
+      (check (string-match-p "当前内容" (buffer-string)) "diff current content available")))
+
   ;; Saved search view finds body text and supports kind filter.
   (memo-ui-search "冲突正文")
   (with-current-buffer memo-ui-search-buffer

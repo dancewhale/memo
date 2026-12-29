@@ -29,6 +29,7 @@
 (defvar memo-ui-projects-buffer "*Memo Projects*")
 (defvar memo-ui-diagnostics-buffer "*Memo Diagnostics*")
 (defvar memo-ui-search-buffer "*Memo Search*")
+(defvar memo-ui-diff-buffer "*Memo Diff*")
 
 (defcustom memo-ui-timeline-page-size 50
   "Number of timeline entries per page."
@@ -311,6 +312,9 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-diff-mode)
+    (let ((a memo-ui--diff-args))
+      (memo-ui-diff (plist-get a :realPath) (plist-get a :originalHash) (plist-get a :confirmHash))))
    ((derived-mode-p 'memo-ui-search-mode)
     (let ((p memo-ui--search-params))
       (memo-ui--refresh-search (current-buffer)
@@ -854,6 +858,64 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
          (buf (get-buffer-create memo-ui-coverage-buffer)))
     (memo-ui--render-coverage resp buf)
     (pop-to-buffer buf)))
+
+;;; Version diff view (D96)
+
+(define-derived-mode memo-ui-diff-mode special-mode "Memo-Diff"
+  "Major mode for on-demand version differences.")
+
+(define-key memo-ui-diff-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-diff-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--diff-args nil)
+
+(defun memo-ui--render-diff (resp args &optional buffer)
+  "Render diff response RESP and ARGS into BUFFER."
+  (let ((buf (or buffer (get-buffer-create memo-ui-diff-buffer))))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-diff-mode)
+        (memo-ui-diff-mode))
+      (setq memo-ui--diff-args args)
+      (setq header-line-format
+            (format "original=%s confirm=%s currentChanged=%s"
+                    (if (plist-get resp :originalAvailable) "available" "unavailable")
+                    (if (plist-get resp :confirmAvailable) "available" "unavailable")
+                    (if (plist-get resp :currentChanged) "yes" "no")))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "RealPath: %s\nOriginal: %s\nConfirm: %s\n"
+                        (or (plist-get args :realPath) "")
+                        (or (plist-get args :originalHash) "")
+                        (or (plist-get args :confirmHash) "")))
+        (insert (format "Original available: %s\nConfirm available: %s\nCurrent changed: %s\n"
+                        (if (plist-get resp :originalAvailable) "yes" "no")
+                        (if (plist-get resp :confirmAvailable) "yes" "no")
+                        (if (plist-get resp :currentChanged) "yes" "no")))
+        (when-let* ((reason (plist-get resp :reason)))
+          (insert (format "Reason: %s\n" reason)))
+        (when-let* ((diff (plist-get resp :diff)))
+          (unless (string-empty-p diff)
+            (insert "\n--- diff ---\n")
+            (insert diff)))
+        (when-let* ((content (plist-get resp :confirmContent)))
+          (unless (string-empty-p content)
+            (insert "\n--- confirm content ---\n")
+            (insert content)))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui-diff (real-path original-hash confirm-hash)
+  "Show the difference between ORIGINAL-HASH and CONFIRM-HASH (D96)."
+  (interactive (list (read-file-name "Real path: ")
+                     (read-string "Original hash: ")
+                     (read-string "Confirm hash: ")))
+  (memo-ui--ensure-connected)
+  (let* ((resp (memo-rpc-diff real-path original-hash confirm-hash))
+         (args (list :realPath real-path :originalHash original-hash :confirmHash confirm-hash))
+         (buf (get-buffer-create memo-ui-diff-buffer)))
+    (memo-ui--render-diff resp args buf)
+    (pop-to-buffer buf)
+    resp))
 
 ;;; Search view
 
