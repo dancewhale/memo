@@ -1,0 +1,137 @@
+;; -*- lexical-binding: t -*-
+(add-to-list 'load-path (expand-file-name ".." (file-name-directory load-file-name)))
+(require 'cl-lib)
+(require 'org)
+(require 'memo-rpc)
+(require 'memo-ui)
+
+(defun check (cond fmt &rest args)
+  (unless cond
+    (princ (format "FAIL: %s\n" (apply #'format fmt args)))
+    (kill-emacs 1))
+  (princ (format "PASS: %s\n" (apply #'format fmt args))))
+
+(defun wait-until (timeout f)
+  (let ((deadline (+ (float-time) timeout)))
+    (while (and (< (float-time) deadline) (not (funcall f)))
+      (accept-process-output nil 0.05)
+      (sleep-for 0.05))
+    (funcall f)))
+
+(let ((org-file (getenv "MEMO_TEST_ORG_FILE"))
+      (log-file (getenv "MEMO_TEST_LOG_FILE")))
+  (memo-rpc-connect)
+  ;; Wait for initial index.
+  (check (wait-until 8 (lambda ()
+                         (condition-case nil
+                             (equal (plist-get (plist-get (memo-rpc-tasks) :coverage) :state)
+                                    "complete")
+                           (error nil))))
+         "tasks index complete")
+
+  ;; Tasks view rendering and completion.
+  (memo-ui-tasks)
+  (with-current-buffer memo-ui-tasks-buffer
+    (check (derived-mode-p 'memo-ui-tasks-mode) "tasks mode")
+    (check (string-match-p "搜索服务" (buffer-string)) "task row rendered")
+    (check (string-match-p "coverage: complete" header-line-format) "header coverage")
+    (goto-char (point-min))
+    (search-forward "搜索服务")
+    (let ((res (memo-ui-complete-task)))
+      (check (equal (plist-get res :category) "applied") "complete task result: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p "\\* DONE 搜索服务" content) "task completed in file"))
+  ;; Refresh and verify the view now shows DONE after the save bridge updates.
+  (check (wait-until 4 (lambda ()
+                         (memo-ui--refresh-tasks memo-ui-tasks-buffer)
+                         (with-current-buffer memo-ui-tasks-buffer
+                           (string-match-p "DONE" (buffer-string)))))
+         "tasks view refreshed DONE")
+
+  ;; Timeline view.
+  (check (wait-until 4 (lambda ()
+                         (condition-case nil
+                             (progn (memo-ui-timeline)
+                                    (with-current-buffer memo-ui-timeline-buffer
+                                      (string-match-p "\\[worklog\\]" (buffer-string))))
+                           (error nil))))
+         "timeline view shows worklog")
+  (with-current-buffer memo-ui-timeline-buffer
+    (check (derived-mode-p 'memo-ui-timeline-mode) "timeline mode")
+    (check (string-match-p "Coverage: coverage: complete" (buffer-string)) "timeline coverage line")
+    ;; Jump from timeline worklog entry to source.
+    (goto-char (point-min))
+    (search-forward "[worklog]")
+    (call-interactively #'memo-ui-open-entry)
+    (check (equal (buffer-file-name) org-file) "open-entry jumped to source org file")
+    (check (string-match-p "实验日志" (buffer-substring (line-beginning-position) (line-end-position))) "jumped heading title"))
+
+  ;; Relation add on an open Org heading.
+  (with-current-buffer (find-file-noselect org-file)
+    (goto-char (point-min))
+    (search-forward "实验日志")
+    (let ((res (memo-ui-add-relation "memo-material-for" "q-001" "问题一")))
+      (check (equal (plist-get res :category) "applied") "relation add applied: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p "\\[\\[memo-material-for:id:q-001\\]\\[问题一\\]\\]" content)
+           "relation link written"))
+
+  ;; Confirmation flow: accept sends a live confirm request with updated preconditions.
+  (let ((calls nil)
+        (responses (list
+                    (list :category "needs-confirmation"
+                          :reason "related-change"
+                          :confirmation (list :operation "task.complete"
+                                              :target (list :kind "node" :orgId "task-1")
+                                              :reason "related-change"
+                                              :comparable t
+                                              :changes (vector (list :field "todoKeyword"
+                                                                     :old "TODO" :new "WAITING"))
+                                              :currentBasis (list :realPath org-file
+                                                                  :readMode "live"
+                                                                  :version 5
+                                                                  :hash "hash-v5"
+                                                                  :session (list :session "tok-1" :version 5))
+                                              :currentContent "* WAITING 搜索服务\n"))
+                    (list :category "applied" :persistence "buffer-only")))
+        )
+    (cl-letf (((symbol-function 'memo-rpc-modify)
+               (lambda (bind)
+                 (push bind calls)
+                 (pop responses)))
+              ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+      (let* ((orig-bind (list :operation "task.complete"
+                              :target (list :kind "node" :orgId "task-1")
+                              :realPath org-file :accessPath org-file
+                              :readMode "saved" :savedHash "hash-old"
+                              :preconditions (list :expectedState "TODO")))
+             (res (memo-ui--send-bind orig-bind)))
+        (check (equal (plist-get res :category) "applied") "confirmed retry applied")
+        (check (= (length calls) 2) "two modify calls")
+        (let ((retry (car calls)))
+          (check (equal (plist-get retry :readMode) "live") "retry readMode live")
+          (check (equal (plist-get retry :confirm) t) "retry confirm flag")
+          (check (equal (plist-get retry :basisHash) "hash-v5") "retry basis hash")
+          (check (equal (plist-get (plist-get retry :session) :session) "tok-1") "retry session")
+          (check (equal (plist-get (plist-get retry :preconditions) :expectedState) "WAITING")
+                 "retry preconditions updated to current state")))))
+
+  ;; Confirmation declined sends no retry request.
+  (let ((calls 0))
+    (cl-letf (((symbol-function 'memo-rpc-modify)
+               (lambda (_bind)
+                 (setq calls (1+ calls))
+                 (list :category "needs-confirmation"
+                       :confirmation (list :reason "original-unavailable"
+                                           :comparable nil
+                                           :currentBasis (list :readMode "live" :version 2 :hash "h")
+                                           :currentContent "* WAITING T\n"))))
+              ((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
+      (let ((res (memo-ui--send-bind (list :operation "task.complete"
+                                           :target (list :kind "node" :orgId "task-1")
+                                           :realPath org-file
+                                           :preconditions (list :expectedState "TODO")))))
+        (check (equal (plist-get res :category) "needs-confirmation") "declined keeps confirmation")
+        (check (= calls 1) "declined no retry"))))
+
+  (princ "ALL PASS\n"))

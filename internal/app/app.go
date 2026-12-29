@@ -464,7 +464,9 @@ func targetContent(doc *org.Document, target op.Target) string {
 	if st != op.CheckOK || doc == nil {
 		return ""
 	}
-	r := node.DirectBodyRange
+	// Subtree content includes the heading (with current state) and body so
+	// the confirmation UI has the current context the operation depends on.
+	r := node.SubtreeRange
 	if r.Start < 0 || r.End > len(doc.Content) || r.Start > r.End {
 		return ""
 	}

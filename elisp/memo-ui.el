@@ -1,0 +1,418 @@
+;;; memo-ui.el --- Minimal Memo query and edit UI -*- lexical-binding: t; -*-
+
+;; Copyright (c) 2026
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Initial query/edit commands over memo-rpc:
+;; - `memo-ui-tasks' shows formal tasks and allows completing one (D130/D131).
+;; - `memo-ui-timeline' shows worklogs and completion events.
+;; - `memo-ui-add-relation' appends a memo relation link from the current
+;;   Org heading (D131).
+;; Confirmation results (D94/D95) are shown with changes and current basis and
+;; a new confirm request is built only after explicit user confirmation.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'tabulated-list)
+(require 'org)
+(require 'memo-rpc)
+(require 'memo-eglot-adapter)
+
+(defvar memo-ui-tasks-buffer "*Memo Tasks*")
+(defvar memo-ui-timeline-buffer "*Memo Timeline*")
+
+(defvar-local memo-ui--tasks nil "Hash orgId -> task plist.")
+(defvar-local memo-ui--timeline-filter nil)
+
+(defun memo-ui--ensure-connected ()
+  "Ensure Memo RPC is ready, connecting if needed."
+  (unless (memo-rpc-ready-p)
+    (memo-rpc-connect)))
+
+(defun memo-ui--coverage-text (coverage)
+  "Return a short coverage summary string."
+  (if (not (listp coverage))
+      "coverage: unknown"
+    (let ((state (or (plist-get coverage :state) "unknown"))
+          (issues (append (plist-get coverage :incompleteSources) nil)))
+      (if issues
+          (format "coverage: %s (%d incomplete)" state (length issues))
+        (format "coverage: %s" state)))))
+
+(defun memo-ui--date-string (date)
+  "Format a Memo date plist."
+  (if (and (listp date) (plist-get date :hasDate))
+      (let ((base (format "%04d-%02d-%02d"
+                          (plist-get date :year)
+                          (plist-get date :month)
+                          (plist-get date :day))))
+        (if (plist-get date :hasTime)
+            (format "%s %02d:%02d" base
+                    (plist-get date :hour)
+                    (plist-get date :minute))
+          base))
+    "date-unknown"))
+
+;;; Tasks view
+
+(define-derived-mode memo-ui-tasks-mode tabulated-list-mode "Memo-Tasks"
+  "Major mode for the Memo tasks view."
+  (setq tabulated-list-format
+        [("State" 10 t)
+         ("Pri" 4 nil)
+         ("Title" 36 t)
+         ("Project" 20 t)
+         ("ID" 20 nil)])
+  (setq tabulated-list-padding 2)
+  (setq tabulated-list-sort-key nil)
+  (tabulated-list-init-header))
+
+(define-key memo-ui-tasks-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-tasks-mode-map (kbd "c") #'memo-ui-complete-task)
+(define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--task-entries (resp)
+  "Convert a tasks query response into tabulated entries and lookup table."
+  (let ((table (make-hash-table :test #'equal))
+        entries)
+    (dolist (task (append (plist-get resp :tasks) nil))
+      (let* ((node (plist-get task :node))
+             (id (plist-get node :orgId))
+             (project (plist-get task :project))
+             (row (vector
+                   (or (plist-get node :todoKeyword) "")
+                   (or (plist-get node :priority) "")
+                   (or (plist-get node :title) "")
+                   (if project (or (plist-get project :title) "") "")
+                   (or id ""))))
+        (puthash id task table)
+        (push (list id row) entries)))
+    (list (nreverse entries) table)))
+
+(defun memo-ui--refresh-tasks (&optional buffer)
+  "Refresh the tasks view in BUFFER (default current buffer or tasks buffer)."
+  (let* ((resp (memo-rpc-tasks))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-tasks-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-tasks-buffer))))
+         (parsed (memo-ui--task-entries resp)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-tasks-mode)
+        (memo-ui-tasks-mode))
+      (setq memo-ui--tasks (nth 1 parsed))
+      (setq tabulated-list-entries (nth 0 parsed))
+      (setq header-line-format
+            (format "%s" (memo-ui--coverage-text (plist-get resp :coverage))))
+      (tabulated-list-print t)
+      (goto-char (point-min)))
+    resp))
+
+(defun memo-ui-tasks ()
+  "Open the Memo tasks view."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-tasks-buffer)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-tasks-mode)
+        (memo-ui-tasks-mode)))
+    (memo-ui--refresh-tasks buf)
+    (pop-to-buffer buf)))
+
+(defun memo-ui-refresh ()
+  "Refresh the current Memo UI buffer."
+  (interactive)
+  (cond
+   ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
+   ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
+   (t (user-error "Not in a Memo UI buffer"))))
+
+;;; Confirmation and modification
+
+(defun memo-ui--confirmation-summary (confirmation)
+  "Build a readable summary of CONFIRMATION."
+  (let* ((reason (or (plist-get confirmation :reason) "unknown"))
+         (target (plist-get confirmation :target))
+         (basis (plist-get confirmation :currentBasis))
+         (changes (append (plist-get confirmation :changes) nil))
+         (change-text
+          (if changes
+              (mapconcat
+               (lambda (ch)
+                 (format "%s: %s -> %s"
+                         (plist-get ch :field)
+                         (plist-get ch :old)
+                         (plist-get ch :new)))
+               changes "; ")
+            "no comparable changes")))
+    (format "Memo confirmation (%s) for %s\nread basis: mode=%s version=%S hash=%s\n%s"
+            reason
+            (if target (or (plist-get target :orgId) "") "")
+            (or (plist-get basis :readMode) "")
+            (plist-get basis :version)
+            (or (plist-get basis :hash) "")
+            change-text)))
+
+(defun memo-ui--heading-state-from-content (content)
+  "Extract a leading Org TODO state from CONTENT, if present."
+  (when (and (stringp content) (not (string-empty-p content)))
+    (with-temp-buffer
+      (insert content)
+      (goto-char (point-min))
+      (when (looking-at "^\\*+\\s-+\\([A-Z]+\\)\\b")
+        (match-string 1)))))
+
+(defun memo-ui--confirmed-preconditions (bind confirmation)
+  "Derive preconditions for the confirmed request from CONFIRMATION.
+For task.complete, use the new todoKeyword change or parse the current
+content when the original basis was unavailable."
+  (let ((pre (copy-sequence (or (plist-get bind :preconditions) nil)))
+        (changes (append (plist-get confirmation :changes) nil))
+        (operation (plist-get bind :operation)))
+    (dolist (ch changes)
+      (pcase (plist-get ch :field)
+        ("todoKeyword" (setq pre (plist-put pre :expectedState (plist-get ch :new))))
+        ("kind" (setq pre (plist-put pre :expectedKind (plist-get ch :new))))))
+    (when (and (equal operation "task.complete")
+               (not (cl-some (lambda (ch) (equal (plist-get ch :field) "todoKeyword")) changes)))
+      (let ((state (memo-ui--heading-state-from-content
+                    (plist-get confirmation :currentContent))))
+        (when state
+          (setq pre (plist-put pre :expectedState state)))))
+    pre))
+
+(defun memo-ui--confirm-and-retry (bind result)
+  "Show confirmation and, if user confirms, send a new request (D94/D95)."
+  (let* ((conf (plist-get result :confirmation))
+         (summary (memo-ui--confirmation-summary conf)))
+    (with-output-to-temp-buffer "*Memo Confirmation*"
+      (princ summary)
+      (princ "\n")
+      (when-let* ((content (plist-get conf :currentContent)))
+        (princ "\n--- current content ---\n")
+        (princ content)
+        (princ "\n")))
+    (when (y-or-n-p (format "Memo: %s; apply anyway? "
+                            (or (plist-get conf :reason) "confirmation needed")))
+      (let* ((basis (plist-get conf :currentBasis))
+             (new-bind (list :operation (plist-get bind :operation)
+                             :target (plist-get bind :target)
+                             :realPath (plist-get bind :realPath)
+                             :accessPath (plist-get bind :accessPath)
+                             :readMode "live"
+                             :session (plist-get basis :session)
+                             :params (plist-get bind :params)
+                             :preconditions (memo-ui--confirmed-preconditions bind conf)
+                             :confirm t
+                             :basisHash (plist-get basis :hash))))
+        (memo-ui--send-bind new-bind)))))
+
+(defun memo-ui--send-bind (bind)
+  "Send BIND with memo-rpc-modify and handle the result categories."
+  (let* ((res (memo-rpc-modify bind))
+         (category (plist-get res :category))
+         (reason (plist-get res :reason))
+         (persistence (plist-get res :persistence)))
+    (cond
+     ((equal category "applied")
+      (message "Memo: applied (%s)" (or persistence "persisted"))
+      res)
+     ((equal category "needs-confirmation")
+      (let ((retry (memo-ui--confirm-and-retry bind res)))
+        (or retry res)))
+     ((equal category "skipped")
+      (message "Memo: skipped (%s)" (or reason "duplicate"))
+      res)
+     ((equal category "rejected")
+      (message "Memo: rejected (%s)" (or reason "unknown"))
+      res)
+     (t
+      (message "Memo: %s (%s)" (or category "failed") (or reason "unknown"))
+      res))))
+
+(defun memo-ui--task-at-point ()
+  "Return the task plist at point in a tasks buffer."
+  (when (derived-mode-p 'memo-ui-tasks-mode)
+    (let ((id (tabulated-list-get-id)))
+      (and id (gethash id memo-ui--tasks)))))
+
+(defun memo-ui-complete-task ()
+  "Complete the task at point in the Memo tasks view (D131)."
+  (interactive)
+  (let* ((task (memo-ui--task-at-point))
+         (node (and task (plist-get task :node)))
+         (file (and task (plist-get task :file)))
+         (id (and node (plist-get node :orgId)))
+         (state (and node (plist-get node :todoKeyword))))
+    (cond
+     ((not task) (user-error "No task on this line"))
+     ((not (equal (plist-get node :kind) "task"))
+      (user-error "Not a formal task"))
+     ((equal state "DONE") (user-error "Task is already DONE"))
+     (t
+      (let* ((bind (list :operation "task.complete"
+                         :target (list :kind "node" :orgId id)
+                         :realPath (plist-get file :realPath)
+                         :accessPath (plist-get file :accessPath)
+                         :readMode "saved"
+                         :savedHash (plist-get file :contentHash)
+                         :preconditions (list :expectedState state)))
+             (res (memo-ui--send-bind bind)))
+        (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
+        res)))))
+
+(defun memo-ui-open-entry ()
+  "Jump to the Org source of the entry at point."
+  (interactive)
+  (let ((file (or (get-text-property (line-beginning-position) 'memo-ui-file)
+                  (ignore-errors
+                    (let ((task (memo-ui--task-at-point)))
+                      (and task (plist-get (plist-get task :file) :realPath))))))
+        (title (or (get-text-property (line-beginning-position) 'memo-ui-title)
+                   (ignore-errors
+                     (let ((task (memo-ui--task-at-point)))
+                       (and task (plist-get (plist-get task :node) :title)))))))
+    (unless file (user-error "No source file for this line"))
+    (let ((buf (find-file-noselect file)))
+      (pop-to-buffer buf)
+      (goto-char (point-min))
+      (when (and title (not (string-empty-p title)))
+        (unless (re-search-forward
+                 (concat "^\\*+\\s-+\\(?:[A-Z]+\\s-+\\)?\\(?:\\[[#][A-Za-z0-9]+\\]\\s-+\\)?"
+                         (regexp-quote title)
+                         "\\(?:\\s-+:.*:\\)?\\s-*$")
+                 nil t)
+          (message "Memo: heading %S not found in %s" title file))))))
+
+;;; Timeline view
+
+(define-derived-mode memo-ui-timeline-mode special-mode "Memo-Timeline"
+  "Major mode for the Memo timeline view."
+  (setq truncate-lines t)
+  (setq-local header-line-format nil))
+
+(define-key memo-ui-timeline-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-timeline-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-timeline-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--timeline-line (entry)
+  "Return (LINE FILE TITLE) for a timeline ENTRY."
+  (let* ((kind (plist-get entry :kind))
+         (date (memo-ui--date-string (plist-get entry :date))))
+    (if (equal kind "worklog")
+        (let* ((wl (plist-get entry :worklog))
+               (node (plist-get wl :node))
+               (owner (plist-get wl :ownerRef))
+               (owner-title (if owner (or (plist-get owner :title)
+                                          (plist-get wl :ownerOrgId) "")
+                              (or (plist-get wl :ownerOrgId) "")))
+               (file (plist-get (plist-get wl :file) :realPath))
+               (title (plist-get node :title)))
+          (list (format "%s  [worklog] %s  (owner: %s)  %s"
+                        date title owner-title (or (plist-get node :orgId) ""))
+                file title))
+      (let* ((ce (plist-get entry :completion))
+             (node (plist-get ce :node))
+             (file (plist-get (plist-get ce :file) :realPath))
+             (title (plist-get node :title)))
+        (list (format "%s  [completion] %s (%s)%s"
+                      date title (or (plist-get ce :taskOrgId) "")
+                      (if (plist-get ce :synthetic) " [CLOSED]" ""))
+              file title)))))
+
+(defun memo-ui--render-timeline (resp filter &optional buffer)
+  "Render timeline RESP with FILTER into BUFFER."
+  (let ((buf (or buffer (get-buffer-create memo-ui-timeline-buffer))))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-timeline-mode)
+        (memo-ui-timeline-mode))
+      (setq memo-ui--timeline-filter filter)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "Coverage: %s\n" (memo-ui--coverage-text (plist-get resp :coverage))))
+        (dolist (entry (append (plist-get resp :entries) nil))
+          (pcase-let* ((`(,line ,file ,title) (memo-ui--timeline-line entry))
+                       (start (point)))
+            (insert line "\n")
+            (put-text-property start (point) 'memo-ui-file file)
+            (put-text-property start (point) 'memo-ui-title title)
+            (put-text-property start (point) 'memo-ui-entry entry)))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-timeline (&optional buffer filter)
+  "Refresh timeline FILTER into BUFFER."
+  (let* ((resp (memo-rpc-timeline filter))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-timeline-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-timeline-buffer)))))
+    (memo-ui--render-timeline resp filter buf)
+    resp))
+
+(defun memo-ui-timeline (&optional filter)
+  "Open the Memo timeline view with optional FILTER plist."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-timeline-buffer)))
+    (memo-ui--refresh-timeline buf filter)
+    (pop-to-buffer buf)))
+
+(defun memo-ui-timeline-date (date)
+  "Open the Memo timeline view filtered to DATE (YYYY-MM-DD)."
+  (interactive "sDate (YYYY-MM-DD): ")
+  (memo-ui-timeline (when (and date (not (string-empty-p date)))
+                      (list :date date))))
+
+;;; Relation editing
+
+(defun memo-ui--file-hash (file)
+  "Return SHA-256 hex of FILE bytes."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (secure-hash 'sha256 (current-buffer))))
+
+(defun memo-ui-add-relation (relation target-org-id &optional description)
+  "Append a memo relation link at the current Org heading (D131).
+RELATION is one of the registered memo relations; TARGET-ORG-ID is the target
+stable Org ID; DESCRIPTION is optional."
+  (interactive
+   (list (completing-read "Relation: "
+                          '("memo-material-for" "memo-supports"
+                            "memo-counters" "memo-judgment-for")
+                          nil t nil nil "memo-material-for")
+         (read-string "Target Org ID: ")
+         (read-string "Description (optional): ")))
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not in an Org buffer"))
+  (let* ((id (org-entry-get nil "ID"))
+         (file buffer-file-name))
+    (unless (and id (not (string-empty-p id)))
+      (user-error "Current heading has no Org ID"))
+    (unless file
+      (user-error "Buffer is not visiting a file"))
+    ;; D103: flush pending Eglot edits before a Live-related request.
+    (when (and (fboundp 'memo-eglot-adapter-immediate-send)
+               (fboundp 'eglot-managed-p)
+               (eglot-managed-p))
+      (memo-eglot-adapter-immediate-send (current-buffer)))
+    (let* ((real (file-truename file))
+           (hash (memo-ui--file-hash file))
+           (params (append (list :relation relation
+                                 :targetOrgId target-org-id)
+                           (when (and description (not (string-empty-p description)))
+                             (list :description description))))
+           (bind (list :operation "relation.add"
+                       :target (list :kind "node" :orgId id)
+                       :realPath real
+                       :accessPath file
+                       :readMode "saved"
+                       :savedHash hash
+                       :params params)))
+      (memo-ui--send-bind bind))))
+
+(provide 'memo-ui)
+;;; memo-ui.el ends here

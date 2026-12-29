@@ -100,7 +100,7 @@ S1 暂不实现 document、index、domain、storage 业务逻辑，测试使用�
 
 ### 实现状态（原型）
 
-集成实现：`cmd/memo` 按配置打开原始数据根与索引管理，启动初始同步与周期扫描/核对并订阅文档保存事件更新索引；`internal/api` 按 D130 注册业务 RPC 方法（查询/修改/批量/差异）；`internal/domain` 操作按 D131 提供首批操作字段；`elisp/memo-rpc.el` 使用 `jsonrpc.el` 实现握手、打开清单上报、请求超时/取消、断线状态与指数退避重连。对应的联调脚本为 `elisp/test/run-rpc-test.sh`（真实 Go 服务 + Emacs 批量端到端）。
+集成实现：`cmd/memo` 按配置打开原始数据根与索引管理，启动初始同步与周期扫描/核对并订阅文档保存事件更新索引；`internal/api` 按 D130 注册业务 RPC 方法（查询/修改/批量/差异）；`internal/domain` 操作按 D131 提供首批操作字段；`elisp/memo-rpc.el` 使用 `jsonrpc.el` 实现握手、打开清单上报、请求超时/取消、断线状态与指数退避重连；`elisp/memo-ui.el` 提供任务视图（完成操作与确认流程）、时间线视图、源位置跳转与当前标题关系补写命令。对应的联调脚本为 `elisp/test/run-rpc-test.sh` 与 `elisp/test/run-ui-test.sh`（真实 Go 服务 + Emacs 批量端到端）。
 
 S5 原型位于 `internal/config`（数据根/索引根优先级）、`internal/storage/raw`（`records/<domain>/<id>.json` 单记录版本原子写入、内容寻址 blob）、`internal/index`（管理代号目录、`Observe` 合并更新、后台退避重试、SQLite 代号重建与查询引用切换、覆盖与作用域状态、原始记录索引）及 `internal/adapter`（文件扫描、`emacsclient` 探测与原生清单、AI/材料授权最小边界）；测试覆盖清空索引重建一致、备份恢复、扫描/重试/版本竞争、重建切换与旧代号清理、失败保留旧索引及外部适配失败语义。
 
