@@ -98,6 +98,10 @@ S1 暂不实现 document、index、domain、storage 业务逻辑，测试使用�
 
 `internal/socket` 统一实现 D122、D123 的权限、活动实例检查、失效套接字清理、异常保护和退出清理；两个监听器任一失败时停止另一个并清理。
 
+### 实现状态（原型）
+
+S1 原型已位于仓库根模块：`cmd/memo`、`internal/config`、`internal/socket`、`internal/jsonrpc`、`internal/transport/{rpc,lsp}`，单元测试覆盖 D125 协议与并发/取消/超限行为；已用 Emacs 31.1 `jsonrpc.el` 和 Eglot 公开 `:process` CONTACT 与真实二进制联调，SIGTERM 清理套接字、重复启动拒绝和 Eglot 断开不影响服务均已验证。
+
 ### 最小协议行为
 
 - Memo RPC：`memo/initialize`（协议版本 1，不兼容返回 `-32602` 且 `data` 含 `{"supported":[1]}`）、`memo/reportOpenFiles`（校验绝对路径，按连接保存，返回 `{}`）、`memo/cancel`（按 ID 取消）。
