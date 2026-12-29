@@ -97,6 +97,7 @@ func newTestApp(docs *document.Service, editor *fakeEditor, wait time.Duration) 
 	}
 	a := app.New(docs, app.Options{WaitTimeout: wait})
 	a.Register(task.CompleteOperation{})
+	a.Register(task.PromoteOperation{})
 	a.Register(relation.AddLinkOperation{})
 	return a
 }

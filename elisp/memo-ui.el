@@ -311,6 +311,37 @@ content when the original basis was unavailable."
                  nil t)
           (message "Memo: heading %S not found in %s" title file))))))
 
+(defun memo-ui-promote-node ()
+  "Promote the current Org candidate heading to task or project (D50, D55).
+Requires an existing stable Org ID; writing an ID for candidates without one
+awaits the final Org ID format decision."
+  (interactive)
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not in an Org buffer"))
+  (let* ((id (org-entry-get nil "ID"))
+         (kind (or (org-entry-get nil "KIND") ""))
+         (state (or (org-entry-get nil "TODO") ""))
+         (file buffer-file-name))
+    (unless (and id (not (string-empty-p id)))
+      (user-error "Current heading has no Org ID"))
+    (unless (string-empty-p kind)
+      (user-error "Heading already has KIND %s" kind))
+    (unless file
+      (user-error "Buffer is not visiting a file"))
+    (let ((want (cond
+                 ((equal state "PROJ") "project")
+                 ((member state '("TODO" "DOING" "WAITING" "DONE" "CANCELLED")) "task")
+                 (t (user-error "Heading is not a task or project candidate")))))
+      (let* ((bind (list :operation "node.promote"
+                         :target (list :kind "node" :orgId id)
+                         :realPath (file-truename file)
+                         :accessPath file
+                         :readMode "saved"
+                         :savedHash (memo-ui--file-hash file)
+                         :params (list :kind want)
+                         :preconditions (list :expectedState state))))
+        (memo-ui--send-bind bind)))))
+
 ;;; Timeline view
 
 (define-derived-mode memo-ui-timeline-mode special-mode "Memo-Timeline"

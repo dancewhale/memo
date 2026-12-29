@@ -33,6 +33,11 @@ cat >"$org" <<'ORG'
 :OCCURRED: <2026-12-20 Sun>
 :END:
 日志正文
+** TODO 候选任务
+:PROPERTIES:
+:ID: cand-1
+:END:
+候选正文
 ORG
 (cd "$root" && go build -o "$tmp/memo-bin" ./cmd/memo)
 XDG_RUNTIME_DIR="$tmp/run" "$tmp/memo-bin" \

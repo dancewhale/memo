@@ -76,6 +76,22 @@
     (check (string-match-p "\\[\\[memo-material-for:id:q-001\\]\\[问题一\\]\\]" content)
            "relation link written"))
 
+  ;; Promote an existing-ID task candidate via Emacs command.
+  (with-current-buffer (find-file-noselect org-file t)
+    (goto-char (point-min))
+    (search-forward "候选任务")
+    (let ((res (memo-ui-promote-node)))
+      (check (equal (plist-get res :category) "applied") "promote candidate applied: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p ":KIND: task" content) "candidate KIND written")
+    (check (string-match-p "\* TODO 候选任务" content) "candidate TODO state preserved"))
+  (check (wait-until 4 (lambda ()
+                         (let ((resp (memo-rpc-tasks)))
+                           (cl-some (lambda (task)
+                                      (equal (plist-get (plist-get task :node) :orgId) "cand-1"))
+                                    (append (plist-get resp :tasks) nil)))))
+         "promoted candidate appears as formal task in index")
+
   ;; Confirmation flow: accept sends a live confirm request with updated preconditions.
   (let ((calls nil)
         (responses (list

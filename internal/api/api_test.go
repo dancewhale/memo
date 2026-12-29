@@ -80,6 +80,7 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	docs := document.NewService()
 	application := app.New(docs, app.Options{WaitTimeout: 100 * time.Millisecond})
 	application.Register(task.CompleteOperation{})
+	application.Register(task.PromoteOperation{})
 	application.Register(relation.AddLinkOperation{})
 	srv := New(Options{
 		Document: docs, Index: idx, App: application, Raw: rawStore,

@@ -71,7 +71,7 @@
 
 ## 下一轮建议
 
-D130、D131 已把业务 RPC 方法与首批操作字段升级为正式决策。下一步建议：补齐其余业务操作（如任务候选转正、项目嵌套校验、工作日志写入）的前提与比较字段；完善 Emacs 交互界面与过滤/分页；在真实语料上验证性能、扫描/重建与 Eglot 适配维护成本。
+D130、D131 已把业务 RPC 方法与首批操作字段升级为正式决策。下一步建议：确认候选转正 `node.promote` 字段及无 ID 候选的 ID 生成格式（D132+）；补齐项目转换/嵌套校验与工作日志写入等操作（涉及 D44、D54、D69 等开放问题）；完善 Emacs 界面过滤/分页与真实语料性能验证。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 
