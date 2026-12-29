@@ -221,6 +221,15 @@ Saved 列表来自 work.org V10，未返回正文。操作需要比较正文，�
 - LSP：`initialize` 返回 `positionEncoding: "utf-32"`、`textDocumentSync: {openClose: true, change: 2, save: true}` 和服务信息；Eglot 使用公开 `:process` CONTACT 连接成功并完成 `initialized`、`didOpen`；`didChange`/`didClose`/`didSave` 在连接内保持版本顺序；`shutdown`/`exit` 只关闭当前连接，服务和其他连接继续运行。
 - 结构约束：S1 不包含 document/index/domain/storage 业务实现，transport 不包含业务规则，`internal/jsonrpc` 可被 LSP 与 Memo RPC 两端复用；Go 基线保持 Go 1.23.4，不因引入 JSON-RPC 库而提高。
 
+## S3 文档服务与 Live 快照验收（D127，待实现）
+
+- 增量 `didChange`、全文 `didChange`、版本跳号和乱序旧版本更新均得到正确快照；中文、emoji、缩进和原始 UTF-8 字节一致。
+- 同一连接同一 URI 再次 `Open` 后旧令牌立即失效；新令牌独立工作；旧令牌携带相同版本号被拒绝；不同连接/批次的同路径会话按令牌隔离。
+- `Wait` 在目标版本落后时等待并在版本到达且快照就绪后返回；版本超前、会话变化、上下文取消和超时分别返回对应错误；领域服务读取不可变快照时无需持有文档服务锁。
+- 合并修改失败并标记恢复等待后，普通增量更新不会清除该状态，等待中的依赖修改被阻止；收到更高版本完整文本后恢复可读，旧版本请求继续被拒绝。
+- 同一快照版本重复解析返回缓存结果；版本变化后缓存失效；解析失败不改变快照。
+- LSP 保存产生保存事件，索引服务的异步处理不阻塞保存确认；间接 Buffer 编辑触发的全文更新和立即发送不会导致同一修改重复应用。
+
 ## 断线后按文档限制写入验收（D106，待验证）
 
 - work.org 有未保存草稿，LSP 异常断开，Memo RPC 保持连接。Saved 查询仍按已保存内容返回。尝试修改 work.org 时报告打开状态未知，磁盘原文与草稿均保持不变。另一份确认未打开的独立文件仍可校验后写入。

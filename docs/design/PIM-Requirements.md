@@ -131,7 +131,7 @@
 
 - **R-DATA-02 · 节点、文件身份与按需 ID**  
   所有 Org 标题（含普通分组和小节）统一索引为 Node；NodeID 和 FileID 为内部标识，重建可变化。业务对象和长期引用以原文中的稳定 Org ID 保持身份；扫描只读，不自动补写 ID。创建需稳定身份的对象、确认长期引用或转正候选时，按需复用已有唯一 ID 或局部补写，并标记保存前的待持久化状态。重复 ID 必须报告冲突，不得静默绑定；缺失 ID 的普通标题不影响浏览和搜索。  
-  *决策*：D42、D43、D46、D48；*验收*：[节点身份](technical/documents.md#节点身份验收d42)、[文件身份](technical/documents.md#文件身份验收d43)、[按需补写](technical/documents.md#按需补写验收d46)。
+  *决策*：D42、D43、D46、D48、D126；*验收*：[节点身份](technical/documents.md#节点身份验收d42)、[文件身份](technical/documents.md#文件身份验收d43)、[按需补写](technical/documents.md#按需补写验收d46)、[S2 Org 解析与 Node 索引](technical/documents.md#s2-org-解析器与-node-索引验收d126待实现)。
 
 - **R-DATA-03 · 单一业务类型与类型识别**  
   每个 Node 至多一个业务 Kind，类型由节点自身声明，不继承父节点。正式项目使用 `KIND: project`，正式任务使用 `KIND: task`；`PROJ` 表示项目的 Org 状态，不是任务状态流转。带任务类 TODO 但无 KIND 的标题作为任务候选，只有用户确认后才在原节点写入 `KIND: task`；仅带 `PROJ` 无 KIND 的标题作为项目候选。TODO/PROJ 与 KIND 冲突时保留显式类型并报告冲突，不自动改写。  
@@ -333,7 +333,7 @@
 
   日常输入可合并增量。发起 Live 查询或修改前，Emacs 须主动发送相关文档的待同步编辑，按对应会话和版本发起业务请求，无需等待独立确认。Saved 查询无需主动发送。
 
-  *决策*：D40、D87–D103；*验收*：[读取语义](technical/interaction.md#读取语义验收d40)、[写入前校验](technical/interaction.md#写入前校验验收d87待实现)、[单目标修改](technical/interaction.md#单目标修改验收d88待实现)、[转入 Live 重试](technical/interaction.md#转入-live-重试验收d89待实现)、[按操作比较](technical/interaction.md#按操作比较验收d90待实现)、[按需读取原版本](technical/interaction.md#按需读取原版本验收d91待实现)、[自动重试上限](technical/interaction.md#自动重试上限验收d92待实现)、[重试分工](technical/interaction.md#重试分工验收d93待实现)、[确认期间的变化](technical/interaction.md#确认期间的变化验收d94待实现)、[结构化确认结果](technical/interaction.md#结构化确认结果验收d95待实现)、[长正文差异](technical/interaction.md#长正文差异验收d96待实现)、[批量修改范围](technical/interaction.md#批量修改范围验收d97待实现)、[批量部分成功](technical/interaction.md#批量部分成功验收d98待实现)、[按文档分组](technical/interaction.md#按文档分组验收d99待实现)、[文档内整体撤销](technical/interaction.md#文档内整体撤销验收d100待实现)、[撤销后全文恢复](technical/interaction.md#撤销后全文恢复验收d101待实现)、[等待 Live 同步](technical/interaction.md#等待-live-同步验收d102待实现)、[主动发送增量](technical/interaction.md#主动发送增量验收d103待实现)。
+  *决策*：D40、D87–D103、D127；*验收*：[读取语义](technical/interaction.md#读取语义验收d40)、[S3 文档服务与 Live 快照](technical/interaction.md#s3-文档服务与-live-快照验收d127待实现)、[写入前校验](technical/interaction.md#写入前校验验收d87待实现)、[单目标修改](technical/interaction.md#单目标修改验收d88待实现)、[转入 Live 重试](technical/interaction.md#转入-live-重试验收d89待实现)、[按操作比较](technical/interaction.md#按操作比较验收d90待实现)、[按需读取原版本](technical/interaction.md#按需读取原版本验收d91待实现)、[自动重试上限](technical/interaction.md#自动重试上限验收d92待实现)、[重试分工](technical/interaction.md#重试分工验收d93待实现)、[确认期间的变化](technical/interaction.md#确认期间的变化验收d94待实现)、[结构化确认结果](technical/interaction.md#结构化确认结果验收d95待实现)、[长正文差异](technical/interaction.md#长正文差异验收d96待实现)、[批量修改范围](technical/interaction.md#批量修改范围验收d97待实现)、[批量部分成功](technical/interaction.md#批量部分成功验收d98待实现)、[按文档分组](technical/interaction.md#按文档分组验收d99待实现)、[文档内整体撤销](technical/interaction.md#文档内整体撤销验收d100待实现)、[撤销后全文恢复](technical/interaction.md#撤销后全文恢复验收d101待实现)、[等待 Live 同步](technical/interaction.md#等待-live-同步验收d102待实现)、[主动发送增量](technical/interaction.md#主动发送增量验收d103待实现)。
 
 - **R-INT-06 · 跨来源组合与可编程扩展**  
   支持从任意来源查询、预览、多选、引用、操作和保存结果；共享搜索、筛选、多选、引用、AI 选材和返回操作，先做具体视图再提取重复组件。普通扩展应只改一个文件、几个函数或几十行代码，支持断点调试、单独运行命令和单元测试；优先适配公开能力，避免把业务规则分散到 Hook、Advice、Capture 模板和脚本。可保留或替换现有插件，不提前实现插件运行时。  
@@ -357,8 +357,8 @@
 | **NFR-02** | **数据可控与可恢复** | 使用可读、开放格式，可备份、迁移、重建索引；Org 原文和独立业务原始记录与派生索引物理隔离，保留必要原始数据和配置即可清空重建索引，换机无需迁移旧索引。（D10、D77） |
 | **NFR-03** | **保存优先与最终一致性** | 原始数据保存成功即可确认，不等待 Go 更新索引；索引故障不得阻止原文保存。失败时保留上次成功结果并报告过期/覆盖缺口，允许重试；全量重建期间保留可用旧索引，就绪后协调切换。（D78、D82、D83） |
 | **NFR-04** | **可追溯性** | 已保存的 AI 会话保留实际提交材料和原始回复；关系记录声明来源，统一查询说明方向、类型和依据；索引可从原始记录重建且不丢失业务事实。（D45、D60、D76、D77） |
-| **NFR-05** | **可替换与可维护** | 插件按工作流适配程度保留或替换，允许新旧能力共存；常见工作流可局部修改、独立调试和测试；不要求一次迁移所有用法。全系统优先复用标准协议、成熟实现与公开接口，必要的内部接口依赖集中封装。（D02、D10、D33、D34、D104、D118、D119、D120、D125） |
-| **NFR-06** | **编辑安全与多入口一致** | 不因数据库或索引更新覆盖未保存编辑；文档写入执行版本校验，冲突时拒绝或要求刷新；同一记录在不同入口保持一致的归属和操作结果，不重复计入独立记录。（D37、D38、D40、D47、D56、D67、D87–D103、D105–D125） |
+| **NFR-05** | **可替换与可维护** | 插件按工作流适配程度保留或替换，允许新旧能力共存；常见工作流可局部修改、独立调试和测试；不要求一次迁移所有用法。全系统优先复用标准协议、成熟实现与公开接口，必要的内部接口依赖集中封装。（D02、D10、D33、D34、D104、D118、D119、D120、D125、D126） |
+| **NFR-06** | **编辑安全与多入口一致** | 不因数据库或索引更新覆盖未保存编辑；文档写入执行版本校验，冲突时拒绝或要求刷新；同一记录在不同入口保持一致的归属和操作结果，不重复计入独立记录。（D37、D38、D40、D47、D56、D67、D87–D103、D105–D127） |
 | **NFR-07** | **隐私与授权** | Day One 数据不导入、不同步；AI 默认只接收用户确认过的材料；自动查库、外发和工具执行的授权在 A1–A3 决定前不默认开放。（D06、D09） |
 | **NFR-08** | **中文与输入体验** | 支持中文、中英混排、标点、emoji 与缩窄 Buffer；输入时防抖、忽略过期结果，后台任务不打断编辑或抢焦点。（PIM v0.1 第 5.2 节、D38） |
 
