@@ -27,10 +27,11 @@ type MaterialRef struct {
 
 // Entry is one JSONL line in a session raw record.
 type Entry struct {
-	Seq       int           `json:"seq"`
-	Type      string        `json:"type"` // user-input or raw-reply
-	Text      string        `json:"text,omitempty"`
-	Materials []MaterialRef `json:"materials,omitempty"`
+	Seq          int           `json:"seq"`
+	SubmissionID string        `json:"submissionId,omitempty"`
+	Type         string        `json:"type"` // user-input or raw-reply
+	Text         string        `json:"text,omitempty"`
+	Materials    []MaterialRef `json:"materials,omitempty"`
 }
 
 // Store implements session raw record persistence using raw.Store.
