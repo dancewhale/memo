@@ -856,6 +856,30 @@ Uses generated Org ID, KIND journal and candidate CREATED timestamp."
    (list (cons "CREATED" (memo-ui--org-timestamp-now)))
    body))
 
+(defun memo-ui-add-judgment (title question-ids &optional body)
+  "Append a Judgment heading with optional memo-judgment-for links (D65, D66).
+QUESTION-IDS is a comma-separated string of Org IDs or a list of strings."
+  (interactive (list (read-string "Judgment title: ")
+                     (read-string "Question Org IDs (comma-separated, optional): ")
+                     (read-string "Body (optional): ")))
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (let* ((ids (cond
+               ((listp question-ids) question-ids)
+               ((stringp question-ids)
+                (cl-remove-if #'string-empty-p
+                              (mapcar #'string-trim (split-string question-ids "," t))))
+               (t nil)))
+         (parts nil))
+    (when (and (stringp body) (not (string-empty-p body)))
+      (push body parts))
+    (dolist (qid ids)
+      (push (format "[[memo-judgment-for:id:%s]]" qid) parts))
+    (memo-ui--append-property-node
+     title "judgment"
+     (list (cons "CREATED" (memo-ui--org-timestamp-now)))
+     (mapconcat #'identity (nreverse parts) "\n"))))
+
 ;;; Worklog creation
 
 (defun memo-ui--org-timestamp-now ()
