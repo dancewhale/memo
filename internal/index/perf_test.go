@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"memo/internal/domain/search"
 	"memo/internal/index"
 	"memo/internal/model"
 	"memo/internal/storage/raw"
@@ -123,8 +124,12 @@ func TestPerfSmoke(t *testing.T) {
 	if !found {
 		t.Fatal("incremental update did not commit")
 	}
-	t.Logf("files=%d nodes=%d records=%d rebuild=%.3fs (enqueue=%.3fs) datasetLoad=%.3fs coverage=%.4fs incremental=%.3fs coverageState=%s",
+	// Worst-case search scanning all files for a non-matching query.
+	searchStart := time.Now()
+	hits := search.Query(ds, os.ReadFile, search.Params{Query: "不存在的搜索词", Limit: 50})
+	searchTime := time.Since(searchStart)
+	t.Logf("files=%d nodes=%d records=%d rebuild=%.3fs (enqueue=%.3fs) datasetLoad=%.3fs coverage=%.4fs incremental=%.3fs searchWorst=%.3fs hits=%d coverageState=%s",
 		n, len(ds.Nodes), len(ds.Records), rebuildTotal.Seconds(), rebuildEnqueue.Seconds(),
-		loadTime.Seconds(), covTime.Seconds(), incrTime.Seconds(), cov.State)
+		loadTime.Seconds(), covTime.Seconds(), incrTime.Seconds(), searchTime.Seconds(), len(hits), cov.State)
 	_ = model.CoverageComplete
 }

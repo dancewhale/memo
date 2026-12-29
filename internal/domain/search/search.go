@@ -48,6 +48,15 @@ func Query(ds *model.Dataset, read ContentReader, params Params) []Item {
 	for _, f := range ds.Files {
 		files[f.ID] = f
 	}
+	type nodeKey struct {
+		fileID int64
+		seq    int
+	}
+	linksByNode := make(map[nodeKey][]model.Link)
+	for _, l := range ds.Links {
+		k := nodeKey{fileID: l.FileID, seq: l.NodeSeq}
+		linksByNode[k] = append(linksByNode[k], l)
+	}
 	type fileNode struct {
 		file model.File
 		node model.Node
@@ -102,12 +111,10 @@ func Query(ds *model.Dataset, read ContentReader, params Params) []Item {
 				break
 			}
 		}
-		for _, l := range ds.Links {
-			if l.FileID == n.FileID && l.NodeSeq == n.Seq {
-				if strings.Contains(strings.ToLower(l.Raw), q) || strings.Contains(strings.ToLower(l.Description), q) {
-					fields = append(fields, "link")
-					break
-				}
+		for _, l := range linksByNode[nodeKey{fileID: n.FileID, seq: n.Seq}] {
+			if strings.Contains(strings.ToLower(l.Raw), q) || strings.Contains(strings.ToLower(l.Description), q) {
+				fields = append(fields, "link")
+				break
 			}
 		}
 		snippet := ""
