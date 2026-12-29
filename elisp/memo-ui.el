@@ -18,6 +18,7 @@
 (require 'cl-lib)
 (require 'tabulated-list)
 (require 'org)
+(require 'org-id)
 (require 'memo-rpc)
 (require 'memo-eglot-adapter)
 
@@ -654,6 +655,61 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
              (res (memo-ui--send-bind bind)))
         (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
         res)))))
+
+;;; Worklog creation
+
+(defun memo-ui--org-timestamp-now ()
+  "Return an Org inactive timestamp for the current time."
+  (format-time-string "[%Y-%m-%d %a %H:%M]"))
+
+(defun memo-ui--generate-org-id ()
+  "Generate a new Org ID not present in the current buffer."
+  (require 'org-id)
+  (catch 'found
+    (dotimes (_ 10)
+      (let ((id (if (fboundp 'org-id-new)
+                    (org-id-new)
+                  (format "memo-%s" (format-time-string "%Y%m%dT%H%M%S")))))
+        (unless (save-excursion
+                  (goto-char (point-min))
+                  (re-search-forward (concat "^[ \t]*:ID:[ \t]+" (regexp-quote id) "[ \t]*$") nil t))
+          (throw 'found id))))
+    (format "memo-%s-%d" (format-time-string "%Y%m%dT%H%M%S") (random 1000000))))
+
+(defun memo-ui-add-worklog (target-org-id title &optional body)
+  "Append a new worklog heading at the end of the current Org buffer (prototype).
+Uses candidate fields OCCURRED/CREATED/TARGET_ID and a generated Org ID; saves
+the buffer after insertion."
+  (interactive
+   (list (read-string "Target Org ID (empty=unattributed): "
+                      (or (and (derived-mode-p 'org-mode) (org-entry-get nil "ID")) ""))
+         (read-string "Title: ")
+         (read-string "Body (optional): ")))
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not in an Org buffer"))
+  (unless buffer-file-name
+    (user-error "Buffer is not visiting a file"))
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (let ((id (memo-ui--generate-org-id))
+        (ts (memo-ui--org-timestamp-now)))
+    (save-excursion
+      (goto-char (point-max))
+      (unless (bolp) (insert "\n"))
+      (unless (bolp) (insert "\n"))
+      (insert (format "\n* %s\n" title))
+      (insert ":PROPERTIES:\n")
+      (insert (format ":ID: %s\n" id))
+      (insert ":KIND: worklog\n")
+      (when (and (stringp target-org-id) (not (string-empty-p target-org-id)))
+        (insert (format ":TARGET_ID: %s\n" target-org-id)))
+      (insert (format ":CREATED: %s\n" ts))
+      (insert (format ":OCCURRED: %s\n" ts))
+      (insert ":END:\n")
+      (when (and (stringp body) (not (string-empty-p body)))
+        (insert body "\n")))
+    (save-buffer)
+    id))
 
 ;;; Timeline view
 

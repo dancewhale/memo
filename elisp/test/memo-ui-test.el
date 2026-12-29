@@ -75,6 +75,24 @@
                                     (append (plist-get resp :tasks) nil)))))
          "index reflects new task state")
 
+  ;; Add a worklog entry via Emacs command and verify index/timeline update.
+  (let (new-id)
+    (with-current-buffer (find-file-noselect org-file t)
+      (setq new-id (memo-ui-add-worklog "task-1" "新进度" "进度正文内容")))
+    (check (and (stringp new-id) (> (length new-id) 0)) "worklog new ID generated")
+    (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+      (check (string-match-p "\\* 新进度" content) "worklog heading written")
+      (check (string-match-p ":KIND: worklog" content) "worklog KIND written")
+      (check (string-match-p ":TARGET_ID: task-1" content) "worklog target written")
+      (check (string-match-p ":OCCURRED:" content) "worklog OCCURRED written"))
+    (check (wait-until 5 (lambda ()
+                           (let ((resp (memo-rpc-timeline nil)))
+                             (cl-some (lambda (e)
+                                        (let ((wl (plist-get e :worklog)))
+                                          (and wl (equal (plist-get (plist-get wl :node) :title) "新进度"))))
+                                      (append (plist-get resp :entries) nil)))))
+           "new worklog appears in timeline index"))
+
   ;; Timeline view.
   (check (wait-until 4 (lambda ()
                          (condition-case nil
