@@ -40,4 +40,8 @@ done
 HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" \
   MEMO_RPC_SOCKET="$tmp/run/memo/memo.sock" \
   MEMO_TEST_ORG_FILE="$org" \
-  emacs -Q --batch -l "$here/memo-rpc-test.el"
+  MEMO_TEST_SERVER_BIN="$tmp/memo-bin" \
+  MEMO_TEST_SERVER_PID="$server_pid" \
+  MEMO_TEST_RUN_DIR="$tmp/run" MEMO_TEST_DATA_DIR="$tmp/data" \
+  MEMO_TEST_INDEX_DIR="$tmp/index" MEMO_TEST_ORG_ROOT="$tmp/org" \
+  timeout 40 emacs -Q --batch -l "$here/memo-rpc-test.el"

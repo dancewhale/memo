@@ -86,10 +86,48 @@
                (memo-rpc-error (error-message-string e)))))
     (check (and err (stringp err)) "unknown method signals memo-rpc-error: %S" err))
 
-  ;; Disconnect/reconnect lifecycle.
+  ;; Disconnect/reconnect lifecycle (client-initiated).
   (memo-rpc-disconnect)
   (check (eq (memo-rpc-state) 'closed) "disconnected state")
   (memo-rpc-connect)
   (check (memo-rpc-ready-p) "reconnected ready")
   (memo-rpc-coverage)
+
+  ;; Server crash recovery (D122): automatic reconnect with backoff, then
+  ;; handshake + open-file report after the service restarts.
+  (let ((server-pid (string-to-number (or (getenv "MEMO_TEST_SERVER_PID") "0")))
+        (bin (getenv "MEMO_TEST_SERVER_BIN")))
+    (setq memo-rpc-reconnect-initial-delay 0.15
+          memo-rpc-reconnect-max-delay 0.5)
+    (signal-process server-pid 'SIGTERM)
+    (check (wait-until 3 (lambda () (not (memo-rpc-ready-p))))
+           "client notices server death")
+    (check (wait-until 2 (lambda () (memq (memo-rpc-state) '(disconnected connecting))))
+           "client enters reconnect state")
+    (sleep-for 0.4)
+    (check (or (eq (memo-rpc-state) 'disconnected) (eq (memo-rpc-state) 'connecting))
+           "client stays disconnected while service is down")
+    (let* ((env (copy-sequence process-environment))
+           (proc (let ((process-environment env))
+                   (setenv "XDG_RUNTIME_DIR" (getenv "MEMO_TEST_RUN_DIR"))
+                   (make-process
+                    :name "memo-rpc-restart-server"
+                    :command (list bin
+                                   "--data-dir" (getenv "MEMO_TEST_DATA_DIR")
+                                   "--index-dir" (getenv "MEMO_TEST_INDEX_DIR")
+                                   "--org-root" (getenv "MEMO_TEST_ORG_ROOT")
+                                   "--raw-domain" "sessions"
+                                   "--scan-interval" "1s"
+                                   "--reconcile-interval" "1s")
+                    :connection-type 'pipe
+                    :noquery t))))
+      (unwind-protect
+          (progn
+            (check (wait-until 8 #'memo-rpc-ready-p)
+                   "client automatically reconnects after restart")
+            (let ((tasks (memo-rpc-tasks)))
+              (check (equal (plist-get (plist-get tasks :coverage) :state) "complete")
+                     "business query works after reconnect")))
+        (ignore-errors (signal-process (process-id proc) 'SIGTERM))
+        (ignore-errors (delete-process proc)))))
   (princ "ALL PASS\n"))
