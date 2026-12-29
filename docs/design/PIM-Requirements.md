@@ -298,9 +298,9 @@
 
   修改已有文件时，目标路径无法解析则拒绝写入，目标已删除时不自动重建。清单中的路径错误单独报告。仅对无法排除关联的目标暂停独立写入，明确无关的目标继续正常校验。
 
-  间接 Buffer 与基础 Buffer 共享文档身份和完整内容。两种打开文件清单均按基础 Buffer 的真实文件路径去重，保留各视图的独立显示状态。
+  间接 Buffer 与基础 Buffer 共享文档身份和完整内容。两种打开文件清单均按基础 Buffer 的真实文件路径去重，保留各视图的独立显示状态。每份文档只由基础 Buffer 建立一个 Eglot 文档会话；间接 Buffer 的编辑由基础 Buffer 以单一递增版本同步，当前采用全文回退，未来目标为增量归并。
 
-  *决策*：D36–D39、D105–D115；*验收*：[间接 Buffer](technical/interaction.md#间接-buffer-验收d115待验证)、[路径异常处理](technical/interaction.md#路径异常处理验收d114待验证)、[真实路径匹配](technical/interaction.md#真实路径匹配验收d113待验证)、[原生检测清单](technical/interaction.md#原生检测清单验收d112待验证)、[原生文件检测](technical/interaction.md#原生文件检测验收d111待验证)、[协作失效](technical/interaction.md#协作失效验收d110待验证)、[环境检测](technical/interaction.md#环境检测验收d109待验证)、[启动写入限制](technical/interaction.md#启动写入限制验收d108待验证)、[重启后清单上报](technical/interaction.md#重启后清单上报验收d107待验证)、[断线后按文档限制写入](technical/interaction.md#断线后按文档限制写入验收d106待验证)、[文档重开](technical/interaction.md#文档重开验收d105待验证)、[独立运行](technical/interaction.md#独立运行验收d36)、[通信边界](technical/interaction.md#通信边界与验收d39)、[文档同步](technical/documents.md#同步验收d38)。
+  *决策*：D36–D39、D105–D116；*验收*：[间接 Buffer](technical/interaction.md#间接-buffer-验收d115待验证)、[间接 Buffer 编辑同步](technical/interaction.md#间接-buffer-编辑同步验收d116待实现)、[路径异常处理](technical/interaction.md#路径异常处理验收d114待验证)、[真实路径匹配](technical/interaction.md#真实路径匹配验收d113待验证)、[原生检测清单](technical/interaction.md#原生检测清单验收d112待验证)、[原生文件检测](technical/interaction.md#原生文件检测验收d111待验证)、[协作失效](technical/interaction.md#协作失效验收d110待验证)、[环境检测](technical/interaction.md#环境检测验收d109待验证)、[启动写入限制](technical/interaction.md#启动写入限制验收d108待验证)、[重启后清单上报](technical/interaction.md#重启后清单上报验收d107待验证)、[断线后按文档限制写入](technical/interaction.md#断线后按文档限制写入验收d106待验证)、[文档重开](technical/interaction.md#文档重开验收d105待验证)、[独立运行](technical/interaction.md#独立运行验收d36)、[通信边界](technical/interaction.md#通信边界与验收d39)、[文档同步](technical/documents.md#同步验收d38)。
 
 - **R-INT-05 · Saved/Live 与写前校验**  
   全局业务查询默认使用 Saved 文档及持久化索引；依赖当前编辑内容的操作必须显式指定文档会话和版本读取 Live 快照。Saved 与 Live 结果不得在未标示来源和版本时混用。基于查询结果修改原文前必须重新校验目标当前状态与版本；校验不通过时拒绝或要求刷新重试，不得套用旧查询结果写入。普通单目标修改须绑定目标身份、来源文档、读取模式、读取时的文档版本及操作所需的业务前提，Live 还须绑定文档会话。无关文档导致的查询结果变化不应阻止修改。\
@@ -355,7 +355,7 @@
 | **NFR-03** | **保存优先与最终一致性** | 原始数据保存成功即可确认，不等待 Go 更新索引；索引故障不得阻止原文保存。失败时保留上次成功结果并报告过期/覆盖缺口，允许重试；全量重建期间保留可用旧索引，就绪后协调切换。（D78、D82、D83） |
 | **NFR-04** | **可追溯性** | 已保存的 AI 会话保留实际提交材料和原始回复；关系记录声明来源，统一查询说明方向、类型和依据；索引可从原始记录重建且不丢失业务事实。（D45、D60、D76、D77） |
 | **NFR-05** | **可替换与可维护** | 插件按工作流适配程度保留或替换，允许新旧能力共存；常见工作流可局部修改、独立调试和测试；不要求一次迁移所有用法。全系统优先复用标准协议、成熟实现与公开接口，必要的内部接口依赖集中封装。（D02、D10、D33、D34、D104） |
-| **NFR-06** | **编辑安全与多入口一致** | 不因数据库或索引更新覆盖未保存编辑；文档写入执行版本校验，冲突时拒绝或要求刷新；同一记录在不同入口保持一致的归属和操作结果，不重复计入独立记录。（D37、D38、D40、D47、D56、D67、D87–D103、D105–D115） |
+| **NFR-06** | **编辑安全与多入口一致** | 不因数据库或索引更新覆盖未保存编辑；文档写入执行版本校验，冲突时拒绝或要求刷新；同一记录在不同入口保持一致的归属和操作结果，不重复计入独立记录。（D37、D38、D40、D47、D56、D67、D87–D103、D105–D116） |
 | **NFR-07** | **隐私与授权** | Day One 数据不导入、不同步；AI 默认只接收用户确认过的材料；自动查库、外发和工具执行的授权在 A1–A3 决定前不默认开放。（D06、D09） |
 | **NFR-08** | **中文与输入体验** | 支持中文、中英混排、标点、emoji 与缩窄 Buffer；输入时防抖、忽略过期结果，后台任务不打断编辑或抢焦点。（PIM v0.1 第 5.2 节、D38） |
 
