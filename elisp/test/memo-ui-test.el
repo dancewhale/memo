@@ -4,6 +4,7 @@
 (require 'org)
 (require 'memo-rpc)
 (require 'memo-ui)
+(require 'memo)
 
 (defun check (cond fmt &rest args)
   (unless cond
@@ -21,6 +22,13 @@
 (let ((org-file (getenv "MEMO_TEST_ORG_FILE"))
       (log-file (getenv "MEMO_TEST_LOG_FILE")))
   (memo-rpc-connect)
+  ;; Entry point wiring.
+  (check (fboundp 'memo) "memo entry command available")
+  (check (eq (lookup-key memo-command-map (kbd "t")) #'memo-ui-tasks)
+         "memo command map tasks binding")
+  (check (eq (lookup-key memo-command-map (kbd "s")) #'memo-ui-search)
+         "memo command map search binding")
+  (check (keymapp memo-mode-map) "memo mode map available")
   ;; Wait for initial index.
   (check (wait-until 8 (lambda ()
                          (condition-case nil
