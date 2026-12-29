@@ -85,11 +85,16 @@ func Serve(id uint64, ctx context.Context, rw io.ReadWriteCloser, handler Handle
 		baseCtx: connCtx,
 		cancels: make(map[string]context.CancelFunc),
 	}
+	ready := make(chan struct{})
 	wrapped := handlerFunc(func(hctx context.Context, jc *jsonrpc2.Conn, req *jsonrpc2.Request) {
+		// jsonrpc2 starts its read loop inside NewConn before Serve can assign
+		// c.jc; wait until the connection reference is published.
+		<-ready
 		c.handle(hctx, jc, req)
 	})
 	jc := jsonrpc2.NewConn(connCtx, stream, wrapped)
 	c.jc = jc
+	close(ready)
 	// jsonrpc2.NewConn cancels connCtx on close; make sure external context
 	// cancellation cancels it too.
 	go func() {
