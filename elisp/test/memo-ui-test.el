@@ -47,6 +47,15 @@
                          (with-current-buffer memo-ui-tasks-buffer
                            (string-match-p "DONE" (buffer-string)))))
          "tasks view refreshed DONE")
+  ;; Tasks state filter: only DONE task shown while DOING task-3 is hidden.
+  (memo-ui-tasks-apply-filter (list :state "DONE") memo-ui-tasks-buffer)
+  (with-current-buffer memo-ui-tasks-buffer
+    (check (string-match-p "搜索服务" (buffer-string)) "state filter keeps DONE task")
+    (check (not (string-match-p "第三个任务" (buffer-string))) "state filter hides DOING task")
+    (check (string-match-p "state=DONE" header-line-format) "tasks filter header"))
+  (memo-ui-tasks-apply-filter nil memo-ui-tasks-buffer)
+  (with-current-buffer memo-ui-tasks-buffer
+    (check (string-match-p "第三个任务" (buffer-string)) "clear filter shows all tasks"))
 
   ;; Timeline view.
   (check (wait-until 4 (lambda ()
@@ -65,6 +74,29 @@
     (call-interactively #'memo-ui-open-entry)
     (check (equal (buffer-file-name) org-file) "open-entry jumped to source org file")
     (check (string-match-p "实验日志" (buffer-substring (line-beginning-position) (line-end-position))) "jumped heading title"))
+  ;; Timeline filters (project/task/tag/date) via RPC params D130.
+  (let ((resp (memo-ui--refresh-timeline memo-ui-timeline-buffer
+                                         (list :projectOrgId "proj-1"
+                                               :taskOrgId "task-1"
+                                               :tag "exp"
+                                               :date "2026-12-20"))))
+    (check (= (length (append (plist-get resp :entries) nil)) 1)
+           "filtered timeline returns one worklog: %S" (plist-get resp :entries))
+    (with-current-buffer memo-ui-timeline-buffer
+      (check (string-match-p "projectOrgId=proj-1" header-line-format)
+             "timeline filter header")
+      (check (string-match-p "\\[worklog\\]" (buffer-string)) "filtered view renders worklog")))
+  (let ((resp (memo-ui--refresh-timeline memo-ui-timeline-buffer
+                                         (list :projectOrgId "no-such-project"))))
+    (check (= (length (append (plist-get resp :entries) nil)) 0) "unknown project yields no entries")
+    (with-current-buffer memo-ui-timeline-buffer
+      (check (not (string-match-p "\\[worklog\\]" (buffer-string))) "filtered view hides worklog")))
+  ;; Coverage detail view.
+  (memo-ui-coverage)
+  (with-current-buffer memo-ui-coverage-buffer
+    (check (derived-mode-p 'memo-ui-coverage-mode) "coverage mode")
+    (check (string-match-p "State: complete" (buffer-string)) "coverage view state")
+    (check (string-match-p "No incomplete sources" (buffer-string)) "coverage view no issues"))
 
   ;; Relation add on an open Org heading.
   (with-current-buffer (find-file-noselect org-file)

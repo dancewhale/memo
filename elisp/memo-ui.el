@@ -23,8 +23,10 @@
 
 (defvar memo-ui-tasks-buffer "*Memo Tasks*")
 (defvar memo-ui-timeline-buffer "*Memo Timeline*")
+(defvar memo-ui-coverage-buffer "*Memo Coverage*")
 
 (defvar-local memo-ui--tasks nil "Hash orgId -> task plist.")
+(defvar-local memo-ui--tasks-filter nil "Tasks view filter plist.")
 (defvar-local memo-ui--timeline-filter nil)
 
 (defun memo-ui--ensure-connected ()
@@ -75,23 +77,51 @@
 (define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
 
-(defun memo-ui--task-entries (resp)
+(defun memo-ui--task-matches-filter (task filter)
+  "Return non-nil when TASK matches FILTER plist."
+  (if (not filter)
+      t
+    (let* ((node (plist-get task :node))
+           (project (plist-get task :project))
+           (want-state (plist-get filter :state))
+           (want-project (plist-get filter :projectOrgId)))
+      (and (or (not want-state)
+               (string-empty-p want-state)
+               (equal (plist-get node :todoKeyword) want-state))
+           (or (not want-project)
+               (string-empty-p want-project)
+               (and project
+                    (equal (plist-get project :orgId) want-project)))))))
+
+(defun memo-ui--task-entries (resp &optional filter)
   "Convert a tasks query response into tabulated entries and lookup table."
   (let ((table (make-hash-table :test #'equal))
         entries)
     (dolist (task (append (plist-get resp :tasks) nil))
       (let* ((node (plist-get task :node))
              (id (plist-get node :orgId))
-             (project (plist-get task :project))
-             (row (vector
-                   (or (plist-get node :todoKeyword) "")
-                   (or (plist-get node :priority) "")
-                   (or (plist-get node :title) "")
-                   (if project (or (plist-get project :title) "") "")
-                   (or id ""))))
+             (project (plist-get task :project)))
         (puthash id task table)
-        (push (list id row) entries)))
+        (when (memo-ui--task-matches-filter task filter)
+          (let ((row (vector
+                      (or (plist-get node :todoKeyword) "")
+                      (or (plist-get node :priority) "")
+                      (or (plist-get node :title) "")
+                      (if project (or (plist-get project :title) "") "")
+                      (or id ""))))
+            (push (list id row) entries)))))
     (list (nreverse entries) table)))
+
+(defun memo-ui--filter-summary (filter)
+  "Return a short description of FILTER plist."
+  (if (not filter)
+      "filter: none"
+    (let (parts)
+      (cl-loop for (k v) on filter by #'cddr
+               when (and v (not (string-empty-p (format "%s" v))))
+               do (push (format "%s=%s" (substring (symbol-name k) 1) v) parts))
+      (if parts (concat "filter: " (mapconcat #'identity (nreverse parts) " "))
+        "filter: none"))))
 
 (defun memo-ui--refresh-tasks (&optional buffer)
   "Refresh the tasks view in BUFFER (default current buffer or tasks buffer)."
@@ -99,14 +129,17 @@
          (buf (or buffer (if (derived-mode-p 'memo-ui-tasks-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-tasks-buffer))))
-         (parsed (memo-ui--task-entries resp)))
+         (filter (with-current-buffer buf memo-ui--tasks-filter))
+         (parsed (memo-ui--task-entries resp filter)))
     (with-current-buffer buf
       (unless (derived-mode-p 'memo-ui-tasks-mode)
         (memo-ui-tasks-mode))
       (setq memo-ui--tasks (nth 1 parsed))
       (setq tabulated-list-entries (nth 0 parsed))
       (setq header-line-format
-            (format "%s" (memo-ui--coverage-text (plist-get resp :coverage))))
+            (format "%s | %s"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (memo-ui--filter-summary filter)))
       (tabulated-list-print t)
       (goto-char (point-min)))
     resp))
@@ -121,6 +154,34 @@
         (memo-ui-tasks-mode)))
     (memo-ui--refresh-tasks buf)
     (pop-to-buffer buf)))
+
+(defun memo-ui-tasks-apply-filter (filter &optional buffer)
+  "Apply FILTER plist to the tasks view in BUFFER and refresh."
+  (let ((buf (or buffer (get-buffer-create memo-ui-tasks-buffer))))
+    (with-current-buffer buf
+      (setq memo-ui--tasks-filter filter))
+    (memo-ui--refresh-tasks buf)))
+
+(defun memo-ui-tasks-filter ()
+  "Prompt for state/project filters in the tasks view."
+  (interactive)
+  (let* ((state (completing-read "State (empty for all): "
+                                 '("" "TODO" "DOING" "WAITING" "DONE" "CANCELLED")
+                                 nil nil nil nil
+                                 (or (plist-get memo-ui--tasks-filter :state) "")))
+         (project (read-string "Project Org ID (empty for all): "
+                               (or (plist-get memo-ui--tasks-filter :projectOrgId) "")))
+         (filter nil))
+    (unless (string-empty-p state)
+      (setq filter (plist-put filter :state state)))
+    (unless (string-empty-p project)
+      (setq filter (plist-put filter :projectOrgId project)))
+    (memo-ui-tasks-apply-filter filter (current-buffer))))
+
+(defun memo-ui-tasks-clear-filter ()
+  "Clear filters in the tasks view."
+  (interactive)
+  (memo-ui-tasks-apply-filter nil (get-buffer-create memo-ui-tasks-buffer)))
 
 (defun memo-ui-refresh ()
   "Refresh the current Memo UI buffer."
@@ -430,6 +491,7 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
       (unless (derived-mode-p 'memo-ui-timeline-mode)
         (memo-ui-timeline-mode))
       (setq memo-ui--timeline-filter filter)
+      (setq header-line-format (memo-ui--filter-summary filter))
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert (format "Coverage: %s\n" (memo-ui--coverage-text (plist-get resp :coverage))))
@@ -465,6 +527,88 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
   (interactive "sDate (YYYY-MM-DD): ")
   (memo-ui-timeline (when (and date (not (string-empty-p date)))
                       (list :date date))))
+
+(defun memo-ui--timeline-choices (field)
+  "Return completion choices for timeline FIELD from the tasks query."
+  (condition-case nil
+      (let ((resp (memo-rpc-tasks)))
+        (cond
+         ((eq field 'project)
+          (mapcar (lambda (p) (or (plist-get (plist-get p :node) :orgId) ""))
+                  (append (plist-get resp :projects) nil)))
+         ((eq field 'task)
+          (mapcar (lambda (t) (or (plist-get (plist-get t :node) :orgId) ""))
+                  (append (plist-get resp :tasks) nil)))))
+    (error nil)))
+
+(defun memo-ui-timeline-filter (filter)
+  "Open the timeline with FILTER plist, prompting for each optional field."
+  (interactive "xFilter (plist, e.g. (:date \"2026-12-20\")): ")
+  (let* ((filter (if (listp filter) filter nil))
+         (date (read-string "Date YYYY-MM-DD (empty=none): " (or (plist-get filter :date) "")))
+         (from (read-string "From YYYY-MM-DD (empty=none): " (or (plist-get filter :from) "")))
+         (to (read-string "To YYYY-MM-DD (empty=none): " (or (plist-get filter :to) "")))
+         (project (completing-read "Project Org ID (empty=all): "
+                                   (memo-ui--timeline-choices 'project) nil nil nil nil
+                                   (or (plist-get filter :projectOrgId) "")))
+         (task-id (completing-read "Task Org ID (empty=all): "
+                                   (memo-ui--timeline-choices 'task) nil nil nil nil
+                                   (or (plist-get filter :taskOrgId) "")))
+         (tag (read-string "Tag (empty=none): " (or (plist-get filter :tag) "")))
+         (new nil))
+    (dolist (pair (list (cons :date date) (cons :from from) (cons :to to)
+                        (cons :projectOrgId project) (cons :taskOrgId task-id)
+                        (cons :tag tag)))
+      (unless (string-empty-p (cdr pair))
+        (setq new (plist-put new (car pair) (cdr pair)))))
+    (memo-ui-timeline new)))
+
+(defun memo-ui-timeline-clear-filter ()
+  "Open the timeline with no filters."
+  (interactive)
+  (memo-ui-timeline nil))
+
+;;; Coverage view
+
+(define-derived-mode memo-ui-coverage-mode special-mode "Memo-Coverage"
+  "Major mode for the Memo coverage view.")
+
+(defun memo-ui--render-coverage (resp &optional buffer)
+  "Render coverage response RESP into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-coverage-buffer)))
+         (cov (plist-get resp :coverage))
+         (issues (append (plist-get cov :incompleteSources) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-coverage-mode)
+        (memo-ui-coverage-mode))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "State: %s\n" (or (plist-get cov :state) "unknown")))
+        (insert (format "Rebuilding: %s\n" (if (plist-get cov :rebuilding) "yes" "no")))
+        (if issues
+            (dolist (issue issues)
+              (insert (format "- %s status=%s%s%s reason=%s\n"
+                              (or (plist-get issue :realPath)
+                                  (format "record:%s/%s"
+                                          (or (plist-get issue :domain) "")
+                                          (or (plist-get issue :recordId) "")))
+                              (or (plist-get issue :status) "")
+                              (if (plist-get issue :kind)
+                                  (format " kind=%s" (plist-get issue :kind)) "")
+                              ""
+                              (or (plist-get issue :reason) ""))))
+          (insert "No incomplete sources.\n")))
+      (goto-char (point-min)))
+    buf))
+
+(defun memo-ui-coverage (&optional scope)
+  "Open the index coverage view for optional SCOPE."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let* ((resp (memo-rpc-coverage scope))
+         (buf (get-buffer-create memo-ui-coverage-buffer)))
+    (memo-ui--render-coverage resp buf)
+    (pop-to-buffer buf)))
 
 ;;; Relation editing
 
