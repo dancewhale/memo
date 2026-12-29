@@ -108,6 +108,28 @@
     (check (string-match-p "\\[\\[memo-material-for:id:q-001\\]\\[问题一\\]\\]" content)
            "relation link written"))
 
+  ;; Semantic relations view: incoming for question, outgoing from worklog.
+  (memo-ui-relations "q-001" nil "incoming")
+  (with-current-buffer memo-ui-relations-buffer
+    (check (derived-mode-p 'memo-ui-relations-mode) "relations mode")
+    (check (string-match-p "incoming  memo-material-for  q-001" (buffer-string))
+           "incoming relation rendered")
+    (check (string-match-p "实验日志" (buffer-string)) "incoming source title")
+    (check (string-match-p "orgId=q-001" header-line-format) "relations header")
+    (goto-char (point-min))
+    (search-forward "incoming")
+    (call-interactively #'memo-ui-open-entry)
+    (check (equal (buffer-file-name) org-file) "relations jump to source"))
+  (let ((resp (memo-ui--refresh-relations memo-ui-relations-buffer
+                                          "log-1" "memo-material-for" "outgoing")))
+    (check (= (length (append (plist-get resp :items) nil)) 1)
+           "outgoing filtered relation count")
+    (with-current-buffer memo-ui-relations-buffer
+      (check (string-match-p "outgoing  memo-material-for" (buffer-string))
+             "outgoing relation rendered")
+      (check (string-match-p "问题一 (q-001) \\[ok\\]" (buffer-string))
+             "resolved target title and status")))
+
   ;; Promote an existing-ID task candidate via Emacs command.
   (with-current-buffer (find-file-noselect org-file t)
     (goto-char (point-min))

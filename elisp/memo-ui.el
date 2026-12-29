@@ -25,6 +25,7 @@
 (defvar memo-ui-timeline-buffer "*Memo Timeline*")
 (defvar memo-ui-coverage-buffer "*Memo Coverage*")
 (defvar memo-ui-candidates-buffer "*Memo Candidates*")
+(defvar memo-ui-relations-buffer "*Memo Relations*")
 
 (defvar-local memo-ui--tasks nil "Hash orgId -> task plist.")
 (defvar-local memo-ui--candidates nil "Hash key -> candidate info plist.")
@@ -295,6 +296,12 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-relations-mode)
+    (let ((p memo-ui--relations-params))
+      (memo-ui--refresh-relations (current-buffer)
+                                  (plist-get p :orgId)
+                                  (plist-get p :relation)
+                                  (plist-get p :direction))))
    (t (user-error "Not in a Memo UI buffer"))))
 
 ;;; Confirmation and modification
@@ -471,7 +478,7 @@ content when the original basis was unavailable."
                         (and task (plist-get (plist-get task :node) :title))))
                     (and cand-entry (plist-get (plist-get cand-entry :node) :title)))))
     (unless file (user-error "No source file for this line"))
-    (let ((buf (find-file-noselect file)))
+    (let ((buf (find-file-noselect file t)))
       (pop-to-buffer buf)
       (goto-char (point-min))
       (when (and title (not (string-empty-p title)))
@@ -718,6 +725,90 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
   (let* ((resp (memo-rpc-coverage scope))
          (buf (get-buffer-create memo-ui-coverage-buffer)))
     (memo-ui--render-coverage resp buf)
+    (pop-to-buffer buf)))
+
+;;; Relations view
+
+(define-derived-mode memo-ui-relations-mode special-mode "Memo-Relations"
+  "Major mode for Memo semantic relations.")
+
+(define-key memo-ui-relations-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-relations-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-relations-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--relations-params nil)
+
+(defun memo-ui--render-relations (resp params &optional buffer)
+  "Render relations response RESP and PARAMS into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-relations-buffer)))
+         (items (append (plist-get resp :items) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-relations-mode)
+        (memo-ui-relations-mode))
+      (setq memo-ui--relations-params params)
+      (setq header-line-format (memo-ui--filter-summary params))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "Coverage: %s\n" (memo-ui--coverage-text (plist-get resp :coverage))))
+        (if (null items)
+            (insert "No semantic relations.\n")
+          (dolist (it items)
+            (let* ((dir (plist-get it :direction))
+                   (rel (plist-get it :relation))
+                   (source (plist-get it :source))
+                   (target-id (or (plist-get it :targetOrgId) ""))
+                   (target (plist-get it :target))
+                   (status (or (plist-get it :targetStatus) ""))
+                   (source-title (or (plist-get source :title) ""))
+                   (source-id (or (plist-get source :orgId) ""))
+                   (target-title (if target (or (plist-get target :title) "") ""))
+                   (start (point))
+                   (line
+                    (if (equal dir "outgoing")
+                        (format "outgoing  %s  %s (%s) -> %s%s [%s]\n"
+                                rel source-title source-id
+                                (if (not (string-empty-p target-title))
+                                    target-title target-id)
+                                (if (and (not (string-empty-p target-title))
+                                         (not (string-empty-p target-id)))
+                                    (format " (%s)" target-id) "")
+                                status)
+                      (format "incoming  %s  %s (%s) <- %s (%s) [%s]\n"
+                              rel target-id
+                              (if (not (string-empty-p target-title)) target-title "")
+                              source-title source-id status))))
+              (insert line)
+              (put-text-property start (point) 'memo-ui-file (plist-get source :realPath))
+              (put-text-property start (point) 'memo-ui-title source-title)
+              (put-text-property start (point) 'memo-ui-entry it))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-relations (&optional buffer org-id relation direction)
+  "Refresh the relations view for ORG-ID."
+  (let* ((resp (memo-rpc-relations org-id relation direction))
+         (params (list :orgId org-id))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-relations-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-relations-buffer)))))
+    (when (and relation (not (string-empty-p relation)))
+      (setq params (plist-put params :relation relation)))
+    (when (and direction (not (string-empty-p direction)))
+      (setq params (plist-put params :direction direction)))
+    (memo-ui--render-relations resp params buf)
+    resp))
+
+(defun memo-ui-relations (org-id &optional relation direction)
+  "Open the semantic relations view for ORG-ID (D59–D66)."
+  (interactive
+   (list (or (and (derived-mode-p 'org-mode) (org-entry-get nil "ID"))
+             (read-string "Org ID: "))
+         (read-string "Relation (empty=all): ")
+         (completing-read "Direction: " '("both" "incoming" "outgoing")
+                          nil nil nil nil "both")))
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-relations-buffer)))
+    (memo-ui--refresh-relations buf org-id relation direction)
     (pop-to-buffer buf)))
 
 ;;; Relation editing

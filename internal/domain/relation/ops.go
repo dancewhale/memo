@@ -14,7 +14,8 @@ import (
 // AddLinkOpID is the prototype relation link addition operation.
 const AddLinkOpID = "relation.add"
 
-var knownRelations = map[string]bool{
+// KnownRelations are the registered semantic relation link types (D62, D64, D66).
+var KnownRelations = map[string]bool{
 	"memo-material-for": true,
 	"memo-supports":     true,
 	"memo-counters":     true,
@@ -42,7 +43,7 @@ func parseAddLinkParams(req op.Request) addLinkParams {
 }
 
 func validParams(p addLinkParams) bool {
-	return knownRelations[p.Relation] && strings.TrimSpace(p.TargetOrgID) != "" &&
+	return KnownRelations[p.Relation] && strings.TrimSpace(p.TargetOrgID) != "" &&
 		!strings.ContainsAny(p.Description, "[]")
 }
 

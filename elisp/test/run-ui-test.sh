@@ -33,6 +33,12 @@ cat >"$org" <<'ORG'
 :OCCURRED: <2026-12-20 Sun>
 :END:
 日志正文
+** 问题一
+:PROPERTIES:
+:ID: q-001
+:KIND: question
+:END:
+问题正文
 ** TODO 候选任务
 :PROPERTIES:
 :ID: cand-1

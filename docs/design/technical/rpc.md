@@ -217,6 +217,7 @@ LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D
 - `task.complete`：无参数；必要前提 `preconditions.expectedState` 必填并等于当前任务 TODO 状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅将 TODO 关键字替换为 `DONE`。
 - `relation.add`：参数 `relation`（`memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for`）、`targetOrgId`、可选 `description`（不含方括号）；同关系同来源同目标已存在时 `duplicate`；比较 `title`、`kind`；在直接正文末尾追加关系链接并补齐换行。
 - `node.promote`（原型，字段待正式确认）：参数 `kind`（`task`/`project`）；必要前提 `preconditions.expectedState` 必填且匹配当前状态，候选具有已有 Org ID 且 `KIND` 为空；比较 `title`、`kind`、`todoKeyword`；在属性抽屉写入或补充 `KIND`（无 ID 候选的补写待 ID 格式确认）。
+- `memo/query/relations`（原型，字段待正式确认）：参数 `orgId` 必填，可选 `relation` 与 `direction`（`incoming`/`outgoing`/`both`，默认 `both`）；返回 `{items, coverage}`，条目含方向、已注册 `memo-*` 关系类型、来源节点位置、目标 Org ID、解析到的目标节点与 `ok`/`missing`/`ambiguous` 状态。普通 `id:` 链接与未注册 `memo-` 类型不计入（D61–D63）。
 - `task.convert-project`（原型，字段待正式确认）：无参数；必要前提 `preconditions.expectedState` 必填且匹配当前任务状态，`KIND` 为 `task`，无正式任务祖先（D53）且无项目后代；比较 `title`、`kind`、`todoKeyword`；原地将 `KIND` 改为 `project`、TODO 状态改为 `PROJ` 并移除 `NEXT` 属性，`AVAILABLE_FROM` 清理方式仍待开放问题确认。
 
 验收见 [业务 RPC 与首批操作字段验收（D130、D131）](interaction.md#业务-rpc-与首批操作字段验收d130d131原型已实现)。

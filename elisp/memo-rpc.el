@@ -278,6 +278,15 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
   (memo-rpc-request 'memo/query/coverage
                     (when scope (list :scope (vconcat scope)))))
 
+(defun memo-rpc-relations (org-id &optional relation direction)
+  "Query semantic relations for ORG-ID, optionally filtered by RELATION/DIRECTION."
+  (let ((params (list :orgId org-id)))
+    (when (and relation (not (string-empty-p relation)))
+      (setq params (plist-put params :relation relation)))
+    (when (and direction (not (string-empty-p direction)))
+      (setq params (plist-put params :direction direction)))
+    (memo-rpc-request 'memo/query/relations params)))
+
 (defun memo-rpc-modify (bind-plist)
   "Send a single-target modification BIND-PLIST."
   (memo-rpc-request 'memo/modify bind-plist))

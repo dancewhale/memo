@@ -58,6 +58,17 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 :KIND: task
 :END:
 正文
+** 问题一
+:PROPERTIES:
+:ID: q-001
+:KIND: question
+:END:
+** 实验日志
+:PROPERTIES:
+:ID: log-1
+:KIND: worklog
+:END:
+[[memo-material-for:id:q-001]]
 `
 	orgPath := filepath.Join(orgRoot, "work.org")
 	if err := os.WriteFile(orgPath, []byte(orgContent), 0o600); err != nil {
@@ -135,6 +146,26 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	covRaw, err := srv.handleCoverage(ctx, nil, json.RawMessage(`{"scope":["`+orgPath+`"]}`))
 	if err != nil || covRaw.(CoverageResponse).Coverage.State != model.CoverageComplete {
 		t.Fatalf("scoped coverage = %+v err=%v", covRaw, err)
+	}
+	// Relation query (prototype RPC method).
+	relRaw, err := srv.handleRelations(ctx, nil, json.RawMessage(`{"orgId":"q-001","direction":"incoming"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	relResp := relRaw.(RelationsResponse)
+	if len(relResp.Items) != 1 || relResp.Items[0].Source.OrgID != "log-1" || relResp.Items[0].TargetStatus != "ok" {
+		t.Fatalf("incoming relations = %+v", relResp)
+	}
+	relOutRaw, err := srv.handleRelations(ctx, nil, json.RawMessage(`{"orgId":"log-1","direction":"outgoing"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outResp := relOutRaw.(RelationsResponse)
+	if len(outResp.Items) != 1 || outResp.Items[0].Target == nil || outResp.Items[0].Target.Title != "问题一" {
+		t.Fatalf("outgoing relations = %+v", outResp)
+	}
+	if _, err := srv.handleRelations(ctx, nil, json.RawMessage(`{}`)); err == nil {
+		t.Fatal("missing orgId should be invalid params")
 	}
 	// Raw record is queryable through the index dataset.
 	ds, err := idx.Dataset(ctx)

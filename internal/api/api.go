@@ -14,6 +14,7 @@ import (
 	"memo/internal/app"
 	"memo/internal/document"
 	"memo/internal/domain/outline"
+	"memo/internal/domain/relation"
 	"memo/internal/domain/task"
 	"memo/internal/domain/timeline"
 	"memo/internal/index"
@@ -69,6 +70,7 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/query/tasks", s.handleTasks)
 	r.Register("memo/query/timeline", s.handleTimeline)
 	r.Register("memo/query/coverage", s.handleCoverage)
+	r.Register("memo/query/relations", s.handleRelations)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -222,6 +224,35 @@ func (s *Server) handleCoverage(ctx context.Context, conn *jsonrpc.Conn, params 
 		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
 	}
 	return CoverageResponse{Coverage: cov}, nil
+}
+
+// RelationsResponse is the prototype semantic relation query result.
+type RelationsResponse struct {
+	Items    []relation.Item `json:"items"`
+	Coverage model.Coverage  `json:"coverage"`
+}
+
+func (s *Server) handleRelations(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		OrgID     string `json:"orgId"`
+		Relation  string `json:"relation"`
+		Direction string `json:"direction"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	if p.OrgID == "" {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "orgId is required", nil)
+	}
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	items := relation.Query(ds, relation.QueryParams{OrgID: p.OrgID, Relation: p.Relation, Direction: p.Direction})
+	if items == nil {
+		items = []relation.Item{}
+	}
+	return RelationsResponse{Items: items, Coverage: cov}, nil
 }
 
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
