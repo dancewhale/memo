@@ -441,11 +441,16 @@ func TestManagerRebuildOldServesInFlightAndSwitchCleanup(t *testing.T) {
 	if cov.State != model.CoverageRebuilding || !cov.Rebuilding {
 		t.Fatalf("coverage during rebuild = %+v", cov)
 	}
-	// Old generation continues to serve while rebuilding (it may receive
-	// normal updates observed during the rebuild).
+	// Old generation continues to serve while rebuilding (it may or may not
+	// already have processed the V2 observation depending on queue order, but
+	// it must not show the later V3 change before it is observed).
 	dsDuring, err := m.Dataset(ctx)
-	if err != nil || len(dsDuring.Files) != 1 || dsDuring.Files[0].ContentHash != hashBytes([]byte(v2)) {
+	if err != nil || len(dsDuring.Files) != 1 {
 		t.Fatalf("old active did not serve during rebuild: %+v err=%v", dsDuring, err)
+	}
+	hashDuring := dsDuring.Files[0].ContentHash
+	if hashDuring != hashBytes([]byte(orgV1)) && hashDuring != hashBytes([]byte(v2)) {
+		t.Fatalf("old active served unexpected content during rebuild: %+v", dsDuring.Files)
 	}
 	// A change during rebuild must be caught up before switching.
 	v3 := strings.Replace(orgV1, "正文", "V3正文", 1)
