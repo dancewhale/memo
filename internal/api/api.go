@@ -179,12 +179,12 @@ type TimelineResponse struct {
 
 func (s *Server) handleTimeline(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
 	var p struct {
-		Date    string `json:"date"`
-		From    string `json:"from"`
-		To      string `json:"to"`
-		Project string `json:"project"`
-		Task    string `json:"task"`
-		Tag     string `json:"tag"`
+		Date         string `json:"date"`
+		From         string `json:"from"`
+		To           string `json:"to"`
+		ProjectOrgID string `json:"projectOrgId"`
+		TaskOrgID    string `json:"taskOrgId"`
+		Tag          string `json:"tag"`
 	}
 	if err := decodeParams(params, &p); err != nil {
 		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
@@ -197,7 +197,7 @@ func (s *Server) handleTimeline(ctx context.Context, conn *jsonrpc.Conn, params 
 	tl := timeline.Build(ds, tix)
 	entries := tl.Entries(timeline.Filter{
 		Date: p.Date, From: p.From, To: p.To,
-		ProjectOrgID: p.Project, TaskOrgID: p.Task, Tag: p.Tag,
+		ProjectOrgID: p.ProjectOrgID, TaskOrgID: p.TaskOrgID, Tag: p.Tag,
 	})
 	if entries == nil {
 		entries = []timeline.Entry{}

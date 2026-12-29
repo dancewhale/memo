@@ -55,7 +55,16 @@ func (CompleteOperation) Check(doc *org.Document, req op.Request) op.CheckResult
 		return op.CheckResult{Status: op.CheckAlreadyDone}
 	}
 	expected := completeExpectedState(req)
-	if expected != "" && state != expected {
+	if expected == "" {
+		// D88/D131: expectedState is a required precondition for task.complete.
+		return op.CheckResult{
+			Status:   op.CheckPreconditionMismatch,
+			Field:    "expectedState",
+			Expected: "non-empty TODO state",
+			Actual:   "",
+		}
+	}
+	if state != expected {
 		return op.CheckResult{
 			Status:   op.CheckPreconditionMismatch,
 			Field:    "TODO",

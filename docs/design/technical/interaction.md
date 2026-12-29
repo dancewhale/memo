@@ -247,6 +247,14 @@ Saved 列表来自 work.org V10，未返回正文。操作需要比较正文，�
 - 全量重建期间旧索引继续服务并报告重建中；就绪检查与切换临界点保存或确认删除，切换前变化先补齐、切换后进入新索引；补齐失败保留旧索引。无旧索引时报告尚未就绪。
 - 外部适配接口测试：`emacsclient` 检测失败视为未知且不自动启动 Emacs；目录不可读保留旧索引并报告不完整；未获 A1–A3 授权时 AI/材料适配只接受用户显式选材与人工保存会话，调用前写入不可变材料，重试不重复提交。
 
+## 业务 RPC 与首批操作字段验收（D130、D131，原型已实现）
+
+- `memo/query/outline`、`memo/query/tasks`、`memo/query/timeline`（`date`/`from`/`to`/`projectOrgId`/`taskOrgId`/`tag`）、`memo/query/coverage`（`scope` 支持 Org 真实路径与 `record:domain/id`）返回 D130 约定字段与覆盖状态；索引未就绪/重建中仍返回正常结果与 `not_ready`/`rebuilding`，不把空结果当作无记录。
+- `memo/modify`、`memo/modifyBatch`、`memo/diff` 返回 D128/D130 结构化结果，业务拒绝、跳过、待确认与失败不表现为 JSON-RPC error；结果不包含展示文案；Emacs `memo-rpc.el` 可调用并解析这些结果。
+- `task.complete` 在缺少 `expectedState`、前提不符、`KIND` 非 `task`、已完成时分别按 D131 拒绝或报告；成功后仅 TODO 关键字变为 `DONE`，其余原文保持；比较范围仅为标题/类型/状态。
+- `relation.add` 校验已注册关系与参数，重复关联返回 `duplicate` 并跳过；成功后按正文换行规则追加关系链接，原有正文与子标题不变；比较范围仅为标题/类型。
+- 未知操作、缺失参数或前提按 `precondition-mismatch` 拒绝且不写入；新增操作沿用 D128 三阶段契约与 D130 结果模型。
+
 ## 断线后按文档限制写入验收（D106，待验证）
 
 - work.org 有未保存草稿，LSP 异常断开，Memo RPC 保持连接。Saved 查询仍按已保存内容返回。尝试修改 work.org 时报告打开状态未知，磁盘原文与草稿均保持不变。另一份确认未打开的独立文件仍可校验后写入。

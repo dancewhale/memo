@@ -181,6 +181,12 @@ func TestSingleSavedUnopenedErrorsAndRelation(t *testing.T) {
 	if r := a.Modify(context.Background(), completeBind(path, "deadbeef", "cand-1")); r.Category != app.CategoryRejected || r.Reason != app.ReasonVersionConflict {
 		t.Fatalf("version conflict = %+v", r)
 	}
+	// Missing required precondition (D88/D131) is rejected without writing.
+	missingPre := completeBind(path, h, "cand-1")
+	missingPre.Preconditions = nil
+	if r := a.Modify(context.Background(), missingPre); r.Category != app.CategoryRejected || r.Reason != app.ReasonPreconditionMismatch {
+		t.Fatalf("missing precondition = %+v", r)
+	}
 	// Deleted target file is not recreated.
 	missing := filepath.Join(dir, "deleted.org")
 	if r := a.Modify(context.Background(), completeBind(missing, "abc", "x")); r.Category != app.CategoryRejected || r.Reason != app.ReasonPathError {

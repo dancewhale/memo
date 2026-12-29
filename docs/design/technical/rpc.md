@@ -189,17 +189,33 @@ Go 按 Memo RPC 连接保存打开文件声明：
 
 LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D123。
 
-## 原型集成阶段方法（临时，未定案）
+## 业务 RPC 方法与字段（D130）
 
-2026-12-29 的集成原型暂用以下方法验证 `cmd/memo` 与 Emacs 完整链路，字段和命名不作为正式协议：
+在 D120–D125 的连接生命周期上，业务方法沿用 JSON-RPC 2.0 与 `memo/` 命名空间，协议版本仍为 1。查询、修改与差异调用把业务状态（含拒绝、跳过、待确认、失败）放在正常 `result` 中；JSON-RPC error 仅用于协议错误、参数结构无法解析、未知方法或内部错误。结果不包含展示文案。
 
-- `memo/query/outline`：返回 `outline` 与 `coverage`。
-- `memo/query/tasks`：返回任务、候选、项目、项目树、诊断与 `coverage`。
-- `memo/query/timeline`：参数 `date`、`from`、`to`、`project`、`task`、`tag`，返回 `entries` 与 `coverage`。
-- `memo/query/coverage`：参数 `scope`（Org 真实路径或 `record:domain/id`），返回 `coverage`。
-- `memo/modify`：参数为 D128 绑定结构与操作参数，返回结构化单目标结果。
-- `memo/modifyBatch`：参数为固定目标集合，返回逐项结果与逐文档报告。
-- `memo/diff`：参数 `realPath`、`originalHash`、`confirmHash`，返回 D96 版本差异及可用性说明。
+### 查询
 
-Emacs 侧原型由 `elisp/memo-rpc.el` 提供连接、握手、清单上报、请求取消与重连，方法封装仍为临时接口。
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `memo/query/outline` | 无 | `{outline, coverage}`，大纲节点包含 `node`、`file`、`children` |
+| `memo/query/tasks` | 无 | `{tasks, taskCandidates, projects, projectCandidates, projectTrees, diagnostics, coverage}` |
+| `memo/query/timeline` | 可选 `date`、`from`、`to`、`projectOrgId`、`taskOrgId`、`tag` | `{entries, coverage}`，条目 `kind` 为 `worklog` 或 `completion` |
+| `memo/query/coverage` | 可选 `scope`（Org 真实路径或 `record:domain/id` 数组） | `{coverage}` |
+
+覆盖状态取值为 `complete`、`partial`、`rebuilding`、`not_ready`，问题来源包含状态与原因。索引未就绪或重建中仍返回正常结果和对应覆盖状态。日期筛选使用 YYYY-MM-DD 闭区间；无日期过滤时包含日期未知条目，有日期过滤时排除。
+
+### 修改与差异
+
+- `memo/modify`：参数为 D128 绑定结构；返回 D128 结果（`category`、`reason`、`persistence`、`confirmation`、`readBasis`）。绑定字段：`operation`、`target{kind,orgId}`、`realPath`、`accessPath?`、`readMode`（`saved`/`live`）、`savedHash?`、`session?{session,version}`、`params?`、`preconditions?`、`confirm?`、`basisHash?`。
+- `memo/modifyBatch`：参数 `{items:[Bind]}`，返回 `{items:[Result], documents:[DocumentReport]}`；文档报告字段为 `realPath`、`status`（`persisted`/`buffer-only`/`save-failed`/`failed`/`rejected`/`not-modified`）、`reason?`、`appliedItems`。
+- `memo/diff`：参数 `realPath`、`originalHash`、`confirmHash`，返回 `originalAvailable`、`confirmAvailable`、`currentChanged`、`currentHash`、`reason`、`diff`、`confirmContent`；不可用时用 `confirm-unavailable` 或 `original-unavailable`。
+
+原因码集合与 D128/D130 一致。Emacs 客户端 `elisp/memo-rpc.el` 封装以上方法与 D121/D122 生命周期。
+
+### 首批操作字段（D131）
+
+- `task.complete`：无参数；必要前提 `preconditions.expectedState` 必填并等于当前任务 TODO 状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅将 TODO 关键字替换为 `DONE`。
+- `relation.add`：参数 `relation`（`memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for`）、`targetOrgId`、可选 `description`（不含方括号）；同关系同来源同目标已存在时 `duplicate`；比较 `title`、`kind`；在直接正文末尾追加关系链接并补齐换行。
+
+验收见 [业务 RPC 与首批操作字段验收（D130、D131）](interaction.md#业务-rpc-与首批操作字段验收d130d131原型已实现)。
 

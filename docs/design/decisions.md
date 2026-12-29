@@ -1,6 +1,6 @@
 # 决策登记表
 
-本文是所有已确认决策的唯一规范来源。D01–D129 保留原编号，按主题归类，不按提出时间排列。需求、架构、工作流和技术文档只引用 D 编号，不重复定义决策内容。
+本文是所有已确认决策的唯一规范来源。D01–D131 保留原编号，按主题归类，不按提出时间排列。需求、架构、工作流和技术文档只引用 D 编号，不重复定义决策内容。
 
 **状态说明**
 
@@ -302,6 +302,7 @@
 - **两端实现**：Emacs 复用内置 `jsonrpc.el`，通过 `jsonrpc-process-connection` 包装本地套接字进程，使用其请求、响应、通知、超时和错误分派。Go 优先评估成熟 JSON-RPC 2.0 库（如 `github.com/sourcegraph/jsonrpc2`、`github.com/creachadair/jrpc2`），选定前核对许可证、Go 版本、`Content-Length` 封装、双向请求以及超时和取消行为；现有库不能满足时再用 Go 标准库实现薄协议层。首版选定与封装见 D125。
 - **能力边界**：支持请求与响应、通知、请求 ID、多客户端连接和双向请求能力，为后续超时、取消和过期响应处理提供基础。
 - **后续**：连接握手与协议版本协商、重连后 `memo/reportOpenFiles` 的调用时机和字段、请求取消方法与 D102 等待时限见 D121；服务管理工具、套接字配置与断线恢复见 D122。
+- **补充**（D130）：查询、修改与差异的业务结果（含拒绝、跳过、待确认、失败等）通过正常 `result` 返回；JSON-RPC error 仅用于协议、参数结构、未知方法或内部错误。
 - **理由**：Emacs 31 自带 `jsonrpc.el`，并原生提供 JSON 编解码；临时实验验证 Unix 域套接字配合 `jsonrpc-process-connection` 可完成中文和 emoji 往返、通知、异步超时和标准错误返回。复用标准 JSON-RPC 避免维护自有 S 表达式/EPC 协议栈；Unix 域套接字避免回环端口管理并限制本地访问。
 - **相关**：D36、D39、D102、D104、D107、D110、D121、D125。
 
@@ -431,6 +432,43 @@
 - **范围**：S5 固化存储接口、隔离布局、索引更新/重建切换机制和外部适配边界；具体业务记录的完整字段、索引查询 RPC 字段、UI 降级展示、备份工具和性能参数实测调整延期。
 - **理由**：原始数据与可丢弃索引分属不同根目录，使清空重建和换机恢复有明确边界；单记录版本化原子写入适合个人规模且无需复杂事务协调；无持久化队列减少与权威来源不一致的可能；代号级索引和共享锁切换落实 D82、D83；适配边界先固化授权最小面，不把未确认的能力当作授权。
 - **相关**：D10、D76–D86、D109–D115、D124、D126、D127、D128。
+
+<a id="d130"></a>
+### D130 · 业务 RPC 方法与字段定案
+
+- **状态**：生效 · **确认日期**：2026-12-29
+- **通用约定**：在 D120–D125 的连接与生命周期之上定义业务方法，协议版本保持 `protocolVersion: 1`。查询、修改与差异调用的业务结果（含拒绝、跳过、待确认、失败等状态）通过正常 JSON-RPC `result` 返回，不在每条失败项上使用 JSON-RPC error；JSON-RPC error 只用于协议错误、参数结构无法解析、未知方法或服务内部错误，错误对象可继续使用 `data` 携带结构化字段。结果只包含类别、稳定原因码与必要数据，不包含展示文案；HTTP 之外的传输与握手规则沿用 D120–D122。Emacs 侧由 `memo-rpc.el` 封装这些方法。
+- **查询方法**：
+  - `memo/query/outline`：无参数，返回 `{outline, coverage}`；`outline` 为按文件物理层级嵌套的大纲节点树，节点包含 `node`、`file` 和 `children`。
+  - `memo/query/tasks`：无参数，返回 `{tasks, taskCandidates, projects, projectCandidates, projectTrees, diagnostics, coverage}`。任务项包含节点、文件及计算出的 `parentTask`/`project`；项目项包含节点、文件和 `parentProject`；任务树与项目树保留层级；诊断包含 `code`、`message`、文件位置与可选关联节点。
+  - `memo/query/timeline`：可选参数 `date`（YYYY-MM-DD）、`from`、`to`（闭区间日期）、`projectOrgId`、`taskOrgId`、`tag`，返回 `{entries, coverage}`。条目标明 `kind` 为 `worklog` 或 `completion`，携带 `date`；工作日志条目包含发生/创建时间、归类日期、直接归属与无效归属原因，完成事件包含去重键、任务 Org ID、时间、事件序号和是否为 `CLOSED` 合成事件。无日期过滤时包含日期未知条目，有日期过滤时排除之。
+  - `memo/query/coverage`：可选参数 `scope` 为字符串数组（Org 真实路径或 `record:domain/id`），省略表示全部来源；返回 `{coverage}`。覆盖状态为 `complete`、`partial`、`rebuilding`、`not_ready`；问题来源列出状态与原因（Org 路径、记录域/ID）。索引尚未就绪或重建中查询仍返回正常结果及对应覆盖状态，不把空结果解读为没有记录。
+- **修改方法**：
+  - `memo/modify`：参数为 D128 绑定：`operation`、`target`（`kind: "node"` 与稳定 `orgId`）、`realPath`、可选 `accessPath`、`readMode`（`saved` 或 `live`）、Saved 的 `savedHash`、Live 的 `session`（`{session, version}`）、可选 `params` 与 `preconditions`，以及确认后的 `confirm: true` 与 `basisHash`。返回 D128 结果：`operation`、`target`、`category`（`applied`、`needs-confirmation`、`skipped`、`rejected`、`failed`）、可选 `reason`、应用时的 `persistence`（`persisted`、`buffer-only`、`save-failed`）、确认结果 `confirmation` 与读取依据 `readBasis`。确认结果包含操作、目标、原因（`related-change` 或 `original-unavailable`）、是否可比较、变化字段新旧值、当前读取依据和不可比较时的当前内容。
+  - `memo/modifyBatch`：参数 `{items: [Bind]}`，返回 `{items: [Result], documents: [DocumentReport]}`；逐项结果与单目标相同，文档报告包含真实路径、文档状态（`persisted`、`buffer-only`、`save-failed`、`failed`、`rejected`、`not-modified`）、原因和已应用项数。
+  - `memo/diff`：参数 `realPath`、`originalHash`、`confirmHash`，返回 `{originalAvailable, confirmAvailable, currentChanged, currentHash, reason, diff, confirmContent}`；任一端不可用时用 `confirm-unavailable` 或 `original-unavailable` 说明，不使用其他版本替代差异（D96）。
+- **结果原因码**：沿用 D128 的稳定原因码集合：`related-change`、`original-unavailable`、`duplicate`、`target-missing`、`ambiguous-target`、`already-done`、`precondition-mismatch`、`version-conflict`、`session-changed`、`sync-not-ready`、`open-state-unknown`、`path-error`、`multi-session-ambiguous`、`cancelled`、`write-failed`、`apply-failed`。
+- **理由**：查询与修改的业务状态是调用结果的一部分，放在 `result` 中可让 Elisp 统一展示逐项与批量结果，避免把可预期冲突当成协议错误；字段沿用原型验证过的名称，便于与已有 Go 类型、Emacs 客户端和验收测试对应。
+- **相关**：D40、D85、D88、D90、D95、D96、D120–D122、D128、D129、D131。
+
+<a id="d131"></a>
+### D131 · 首批业务操作字段与前提
+
+- **状态**：生效 · **确认日期**：2026-12-29
+- **公共契约**：操作按 D128 实现只读 `Check`、`Compare`、`Plan`，接收 `{target, params, preconditions}` 并生成源码保留式字节编辑；目标以 `kind: "node"` 与稳定 `orgId` 绑定，目标缺失或重复分别返回 `target-missing` / `ambiguous-target`；缺少必要参数或前提返回 `precondition-mismatch`，不重新运行查询，也不放宽 D87、D88 的原身份、版本与会话校验。
+- **`task.complete`**：
+  - 参数：无（`params` 可省略）。
+  - 必要前提：`preconditions.expectedState` 必填且须等于当前任务 TODO 关键字；允许的当前状态为 TODO、DOING、WAITING、CANCELLED，`DONE` 返回 `already-done`，`PROJ` 或空状态视为前提不符。目标节点自身的 `KIND` 必须为 `task`（不继承父节点）。
+  - 比较范围：目标节点的 `title`、`kind`、`todoKeyword`。
+  - 修改：仅把标题中的 TODO 关键字替换为 `DONE`，保留优先级、标签、标题文本、属性抽屉、正文、计划日期、日志与子树结构；其他文档内容不变。
+- **`relation.add`**：
+  - 参数：`relation` 必填且属于已注册关系 `memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for`；`targetOrgId` 必填；可选 `description` 不得包含 `[` 或 `]`。无需额外前提字段。
+  - 检查：源目标节点必须唯一存在；同一源节点下已存在相同关系类型、`id:` 来源和 `targetOrgId` 的链接时返回 `duplicate`，按 D97 跳过并报告。
+  - 比较范围：源节点的 `title`、`kind`。
+  - 修改：在该节点直接正文范围末尾追加 `[[<relation>:id:<targetOrgId>]]`（有描述时追加 `[[<relation>:id:<targetOrgId>][<description>]]`）；正文末尾无换行时先补换行，插入内容以换行结束，保留原有正文与子标题。
+- **扩展规则**：其他操作按同一三阶段契约与 D130 结果模型逐个补充；具体前提、参数、比较字段与编辑语义在新增决策中定义，不在通用框架中预设。首批操作不自动补写或更改 Org ID。
+- **理由**：固定首批高频操作的最小字段与前提，使 D88 的“缺失前提拒绝”、D90 的操作级比较、D128 的源码保留编辑和 D130 的 RPC 结果可以端到端验证，同时为后续操作保留相同扩展方式。
+- **相关**：D42–D46、D62–D66、D88、D90、D92–D96、D128、D130。
 
 ## 3. 信息模型、身份与内容范围
 

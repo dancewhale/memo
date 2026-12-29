@@ -1,11 +1,11 @@
 # 架构讨论续接
 
-更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1–S5 原型均已实现**，并已接入 `cmd/memo` 启动流程（原始存储、索引管理启动同步/周期扫描、保存事件桥接、临时业务 RPC 方法与 `elisp/memo-rpc.el` 客户端）。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
+更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D131**。S1–S5 接口设计已完成；**S1–S5 原型均已实现**，并已接入 `cmd/memo` 启动流程（原始存储、索引管理启动同步/周期扫描、保存事件桥接、临时业务 RPC 方法与 `elisp/memo-rpc.el` 客户端）。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
 
 ## 新会话先读
 
 1. [需求基线](PIM-Requirements.md) 与[核心总体架构](core.md)。
-2. [决策登记表](decisions.md) 查看 D01–D129，重点看第 1、2、3、9 节的运行架构、信息模型与索引一致性。
+2. [决策登记表](decisions.md) 查看 D01–D131，重点看第 1、2、3、9 节的运行架构、信息模型与索引一致性。
 3. [开放问题](open-questions.md) 查看尚未决定的事项。
 4. 按议题查阅[文档、索引与查询](technical/documents.md)、[交互与可编程扩展](technical/interaction.md)、[Memo RPC 协议](technical/rpc.md)、[Go 后端模块与验证切片](technical/backend.md)、[问题工作流](workflows/questions.md)、[AI 工作流](workflows/ai.md) 等。
 5. [现状快照](current-architecture.md) 只用于了解旧实现和评估复用；[归档](archive/2026-12-28-v0/)保存重构前文档。
@@ -66,10 +66,12 @@
 | S3 文档服务 | 令牌隔离会话、不可变 Live 快照、LSP 生命周期接口、版本等待/取消、D101 恢复等待、惰性解析缓存和保存事件。 | D127 |
 | S4 写入安全 | 领域 `Check`/`Compare`/`Plan` 与字节偏移编辑、Saved 内容哈希版本、应用层单目标与批量编排、结果分类、`memo/applyEdit` 持久化回报与在途门控、未打开文件原子替换。 | D128 |
 | S5 存储重建 | 原始数据根与索引根分离布局、原始记录单记录版本接口、无持久化队列的索引更新与后台退避、代号级 SQLite 重建切换、外部适配授权边界。 | D129 |
+| 业务 RPC 字段 | 查询/修改/批量/差异方法名与字段、结果与原因码、业务结果走正常 result；Emacs 客户端封装。 | D130 |
+| 首批操作字段 | `task.complete` 与 `relation.add` 的参数、必要前提、比较字段与编辑语义；其他操作按同一契约逐个补充。 | D131 |
 
 ## 下一轮建议
 
-已用临时原型 DTO 串联 `cmd/memo`、索引启动同步、保存事件桥接、业务 RPC 方法（`memo/query/outline`、`memo/query/tasks`、`memo/query/timeline`、`memo/query/coverage`、`memo/modify`、`memo/modifyBatch`、`memo/diff`）与 Emacs `memo-rpc.el` 客户端（握手、清单上报、超时/取消、重连状态机），端到端验证通过。下一步建议：确认这些业务 RPC 与操作字段是否升级为正式决策（D130+）、补齐 Emacs 查询/编辑命令与界面，再按真实数据验证性能、扫描/重建与适配维护成本。
+D130、D131 已把业务 RPC 方法与首批操作字段升级为正式决策。下一步建议：补齐其余业务操作的前提与比较字段、实现 Emacs 查询/编辑命令与界面、在真实语料上验证性能、扫描/重建与 Eglot 适配维护成本。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 
