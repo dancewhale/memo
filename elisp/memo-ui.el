@@ -689,6 +689,49 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
         (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
         res)))))
 
+;;; Task/project creation
+
+(defun memo-ui--append-property-node (heading kind properties)
+  "Append a new Org heading with generated ID, KIND and PROPERTIES.
+Returns the generated Org ID."
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not in an Org buffer"))
+  (unless buffer-file-name
+    (user-error "Buffer is not visiting a file"))
+  (let ((id (memo-ui--generate-org-id)))
+    (save-excursion
+      (goto-char (point-max))
+      (unless (bolp) (insert "\n"))
+      (insert (format "\n* %s\n" heading))
+      (insert ":PROPERTIES:\n")
+      (insert (format ":ID: %s\n" id))
+      (insert (format ":KIND: %s\n" kind))
+      (dolist (kv properties)
+        (insert (format ":%s: %s\n" (car kv) (cdr kv))))
+      (insert ":END:\n"))
+    (save-buffer)
+    id))
+
+(defun memo-ui-add-task (title &optional state)
+  "Append a new formal task heading to the current Org file (prototype).
+STATE defaults to TODO."
+  (interactive (list (read-string "Task title: ")
+                     (completing-read "State: " '("TODO" "DOING" "WAITING")
+                                      nil t nil nil "TODO")))
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (setq state (or state "TODO"))
+  (unless (member state '("TODO" "DOING" "WAITING" "DONE" "CANCELLED"))
+    (user-error "Invalid task state: %s" state))
+  (memo-ui--append-property-node (format "%s %s" state title) "task" nil))
+
+(defun memo-ui-add-project (title)
+  "Append a new formal project heading to the current Org file (prototype)."
+  (interactive "sProject title: ")
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (memo-ui--append-property-node (format "PROJ %s" title) "project" nil))
+
 ;;; Worklog creation
 
 (defun memo-ui--org-timestamp-now ()

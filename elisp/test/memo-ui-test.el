@@ -346,6 +346,27 @@
     (check (string-match-p "Project: 第三个任务" (buffer-string)) "converted subproject rendered")
     (check (string-match-p "- DONE 搜索服务" (buffer-string)) "task state rendered in tree"))
 
+  ;; Local creation of a task and a project in the current Org file.
+  (let (tid pid)
+    (with-current-buffer (find-file-noselect org-file t)
+      (revert-buffer t t t)
+      (setq tid (memo-ui-add-task "第六个任务" "TODO"))
+      (setq pid (memo-ui-add-project "第二项目")))
+    (check (and (stringp tid) (> (length tid) 0)) "new task ID generated")
+    (check (and (stringp pid) (> (length pid) 0)) "new project ID generated")
+    (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+      (check (string-match-p "\\* TODO 第六个任务" content) "new task heading written")
+      (check (string-match-p "\\* PROJ 第二项目" content) "new project heading written"))
+    (check (wait-until 5 (lambda ()
+                           (let ((resp (memo-rpc-tasks)))
+                             (and (cl-some (lambda (task)
+                                             (equal (plist-get (plist-get task :node) :orgId) tid))
+                                           (append (plist-get resp :tasks) nil))
+                                  (cl-some (lambda (proj)
+                                             (equal (plist-get (plist-get proj :node) :orgId) pid))
+                                           (append (plist-get resp :projects) nil))))))
+           "created task and project appear in index"))
+
   ;; Confirmation flow: accept sends a live confirm request with updated preconditions.
   (let ((calls nil)
         (responses (list
