@@ -311,6 +311,24 @@ content when the original basis was unavailable."
                  nil t)
           (message "Memo: heading %S not found in %s" title file))))))
 
+(defun memo-ui--org-heading-state ()
+  "Return the current Org heading Memo TODO state, or empty string."
+  (save-excursion
+    (beginning-of-line)
+    (when (looking-at "^\\*+\\s-+\\(TODO\\|DOING\\|WAITING\\|DONE\\|CANCELLED\\|PROJ\\)\\(?:\\s-\\|$\\)")
+      (match-string 1))))
+
+(defun memo-ui-configure-org-todo-keywords ()
+  "Register Memo Org TODO keywords including DOING/WAITING/CANCELLED/PROJ (D54)."
+  (require 'org)
+  (let ((required '("TODO" "DOING" "WAITING" "DONE" "CANCELLED" "PROJ"))
+        (known (flatten-tree (bound-and-true-p org-todo-keywords))))
+    (unless (cl-every (lambda (kw) (member kw known)) required)
+      (setq org-todo-keywords
+            '((sequence "TODO" "DOING" "WAITING" "|" "DONE" "CANCELLED" "PROJ"))))))
+
+(memo-ui-configure-org-todo-keywords)
+
 (defun memo-ui-promote-node ()
   "Promote the current Org candidate heading to task or project (D50, D55).
 Requires an existing stable Org ID; writing an ID for candidates without one
@@ -320,7 +338,7 @@ awaits the final Org ID format decision."
     (user-error "Not in an Org buffer"))
   (let* ((id (org-entry-get nil "ID"))
          (kind (or (org-entry-get nil "KIND") ""))
-         (state (or (org-entry-get nil "TODO") ""))
+         (state (memo-ui--org-heading-state))
          (file buffer-file-name))
     (unless (and id (not (string-empty-p id)))
       (user-error "Current heading has no Org ID"))
@@ -341,6 +359,33 @@ awaits the final Org ID format decision."
                          :params (list :kind want)
                          :preconditions (list :expectedState state))))
         (memo-ui--send-bind bind)))))
+
+(defun memo-ui-convert-to-project ()
+  "Convert the current Org task heading to a project in place (D54).
+Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
+  (interactive)
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not in an Org buffer"))
+  (let* ((id (org-entry-get nil "ID"))
+         (kind (or (org-entry-get nil "KIND") ""))
+         (state (memo-ui--org-heading-state))
+         (file buffer-file-name))
+    (unless (and id (not (string-empty-p id)))
+      (user-error "Current heading has no Org ID"))
+    (unless (equal (downcase (string-trim kind)) "task")
+      (user-error "Current heading is not a formal task"))
+    (unless (and (not (string-empty-p state)) (not (equal state "PROJ")))
+      (user-error "Task has no TODO state"))
+    (unless file
+      (user-error "Buffer is not visiting a file"))
+    (let ((bind (list :operation "task.convert-project"
+                      :target (list :kind "node" :orgId id)
+                      :realPath (file-truename file)
+                      :accessPath file
+                      :readMode "saved"
+                      :savedHash (memo-ui--file-hash file)
+                      :preconditions (list :expectedState state))))
+      (memo-ui--send-bind bind))))
 
 ;;; Timeline view
 

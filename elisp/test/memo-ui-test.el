@@ -92,6 +92,23 @@
                                     (append (plist-get resp :tasks) nil)))))
          "promoted candidate appears as formal task in index")
 
+  ;; Convert a task to project in place.
+  (with-current-buffer (find-file-noselect org-file t)
+    (goto-char (point-min))
+    (search-forward "第三个任务")
+    (let ((res (memo-ui-convert-to-project)))
+      (check (equal (plist-get res :category) "applied") "convert to project applied: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p "\\* PROJ 第三个任务" content) "heading converted to PROJ")
+    (check (string-match-p ":KIND: project" content) "KIND changed to project")
+    (check (not (string-match-p ":NEXT:" content)) "NEXT cleared"))
+  (check (wait-until 4 (lambda ()
+                         (let ((resp (memo-rpc-tasks)))
+                           (cl-some (lambda (p)
+                                      (equal (plist-get (plist-get p :node) :orgId) "task-3"))
+                                    (append (plist-get resp :projects) nil)))))
+         "converted project appears in project query")
+
   ;; Confirmation flow: accept sends a live confirm request with updated preconditions.
   (let ((calls nil)
         (responses (list

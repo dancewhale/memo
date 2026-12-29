@@ -74,6 +74,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 	application := app.New(docs, app.Options{})
 	application.Register(task.CompleteOperation{})
 	application.Register(task.PromoteOperation{})
+	application.Register(task.ConvertToProjectOperation{})
 	application.Register(relation.AddLinkOperation{})
 	apiSrv := api.New(api.Options{
 		Document:   docs,

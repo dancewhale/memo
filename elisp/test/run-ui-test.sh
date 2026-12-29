@@ -38,6 +38,13 @@ cat >"$org" <<'ORG'
 :ID: cand-1
 :END:
 候选正文
+** DOING 第三个任务
+:PROPERTIES:
+:ID: task-3
+:KIND: task
+:NEXT: t
+:END:
+转换正文
 ORG
 (cd "$root" && go build -o "$tmp/memo-bin" ./cmd/memo)
 XDG_RUNTIME_DIR="$tmp/run" "$tmp/memo-bin" \
