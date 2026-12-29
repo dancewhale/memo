@@ -15,6 +15,7 @@ import (
 	"memo/internal/adapter"
 	"memo/internal/app"
 	"memo/internal/document"
+	"memo/internal/domain/journal"
 	"memo/internal/domain/outline"
 	"memo/internal/domain/relation"
 	"memo/internal/domain/search"
@@ -75,6 +76,7 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/query/coverage", s.handleCoverage)
 	r.Register("memo/query/relations", s.handleRelations)
 	r.Register("memo/query/search", s.handleSearch)
+	r.Register("memo/query/journals", s.handleJournals)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -282,6 +284,28 @@ func (s *Server) handleSearch(ctx context.Context, conn *jsonrpc.Conn, params js
 		items = []search.Item{}
 	}
 	return SearchResponse{Items: items, Coverage: cov}, nil
+}
+
+// JournalsResponse is the prototype journal query result.
+type JournalsResponse struct {
+	Items    []journal.Entry `json:"items"`
+	Coverage model.Coverage  `json:"coverage"`
+}
+
+func (s *Server) handleJournals(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p journal.Params
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	items := journal.Query(ds, p)
+	if items == nil {
+		items = []journal.Entry{}
+	}
+	return JournalsResponse{Items: items, Coverage: cov}, nil
 }
 
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {

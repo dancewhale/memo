@@ -31,6 +31,7 @@
 (defvar memo-ui-diagnostics-buffer "*Memo Diagnostics*")
 (defvar memo-ui-search-buffer "*Memo Search*")
 (defvar memo-ui-diff-buffer "*Memo Diff*")
+(defvar memo-ui-journals-buffer "*Memo Journals*")
 
 (defcustom memo-ui-default-worklog-file nil
   "Default file used when adding worklogs from the tasks view."
@@ -318,6 +319,8 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-journals-mode)
+    (memo-ui--refresh-journals (current-buffer) memo-ui--journals-filter))
    ((derived-mode-p 'memo-ui-diff-mode)
     (let ((a memo-ui--diff-args))
       (memo-ui-diff (plist-get a :realPath) (plist-get a :originalHash) (plist-get a :confirmHash))))
@@ -731,6 +734,83 @@ STATE defaults to TODO."
   (unless (and (stringp title) (not (string-empty-p title)))
     (user-error "Title is required"))
   (memo-ui--append-property-node (format "PROJ %s" title) "project" nil))
+
+;;; Journal creation and view
+
+(defun memo-ui-add-journal (title &optional body)
+  "Append a new personal journal heading to the current Org file (prototype).
+Uses generated Org ID, KIND journal and candidate CREATED timestamp."
+  (interactive (list (read-string "Journal title: ")
+                     (read-string "Body (optional): ")))
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (let ((id (memo-ui--append-property-node
+             title "journal"
+             (list (cons "CREATED" (memo-ui--org-timestamp-now))))))
+    (when (and (stringp body) (not (string-empty-p body)))
+      (save-excursion
+        (goto-char (point-max))
+        (insert body "\n")
+        (save-buffer)))
+    id))
+
+(define-derived-mode memo-ui-journals-mode special-mode "Memo-Journals"
+  "Major mode for the Memo journals view.")
+
+(define-key memo-ui-journals-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-journals-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-journals-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--journals-filter nil)
+
+(defun memo-ui--render-journals (resp filter &optional buffer)
+  "Render journals RESP and FILTER into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-journals-buffer)))
+         (items (append (plist-get resp :items) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-journals-mode)
+        (memo-ui-journals-mode))
+      (setq memo-ui--journals-filter filter)
+      (setq header-line-format
+            (format "%s | %s"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (memo-ui--filter-summary filter)))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if (null items)
+            (insert "No journal entries.\n")
+          (dolist (it items)
+            (let* ((node (plist-get it :node))
+                   (file (plist-get it :file))
+                   (date (memo-ui--date-string (plist-get it :date)))
+                   (title (or (plist-get node :title) ""))
+                   (tags (mapconcat #'identity (append (plist-get node :tags) nil) ":"))
+                   (start (point)))
+              (insert (format "%s  %s (%s)%s\n"
+                              date title (or (plist-get node :orgId) "")
+                              (if (string-empty-p tags) "" (format " :%s:" tags))))
+              (put-text-property start (point) 'memo-ui-file (plist-get file :realPath))
+              (put-text-property start (point) 'memo-ui-title title)
+              (put-text-property start (point) 'memo-ui-entry it))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-journals (&optional buffer filter)
+  "Refresh journals view in BUFFER with FILTER."
+  (let* ((resp (memo-rpc-journals filter))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-journals-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-journals-buffer)))))
+    (memo-ui--render-journals resp filter buf)
+    resp))
+
+(defun memo-ui-journals (&optional filter)
+  "Open the personal journals view with optional FILTER plist."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-journals-buffer)))
+    (memo-ui--refresh-journals buf filter)
+    (pop-to-buffer buf)))
 
 ;;; Worklog creation
 

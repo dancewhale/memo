@@ -69,6 +69,13 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 :KIND: worklog
 :END:
 [[memo-material-for:id:q-001]]
+** 日记一 :life:
+:PROPERTIES:
+:ID: j-1
+:KIND: journal
+:CREATED: [2026-12-20 Sun 21:00]
+:END:
+夜晚
 `
 	orgPath := filepath.Join(orgRoot, "work.org")
 	if err := os.WriteFile(orgPath, []byte(orgContent), 0o600); err != nil {
@@ -167,6 +174,15 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	}
 	if _, err := srv.handleRelations(ctx, nil, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("missing orgId should be invalid params")
+	}
+	// Journal query prototype.
+	jRaw, err := srv.handleJournals(ctx, nil, json.RawMessage(`{"date":"2026-12-20","tag":"life"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jResp := jRaw.(JournalsResponse)
+	if len(jResp.Items) != 1 || jResp.Items[0].Node.OrgID != "j-1" || jResp.Items[0].Date.DateString() != "2026-12-20" {
+		t.Fatalf("journals = %+v", jResp)
 	}
 	// Saved search prototype.
 	searchRaw, err := srv.handleSearch(ctx, nil, json.RawMessage(`{"query":"正文"}`))

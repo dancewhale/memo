@@ -278,6 +278,10 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
   (memo-rpc-request 'memo/query/coverage
                     (when scope (list :scope (vconcat scope)))))
 
+(defun memo-rpc-journals (&optional filter-plist)
+  "Query personal journals with optional FILTER-PLIST."
+  (memo-rpc-request 'memo/query/journals filter-plist))
+
 (defun memo-rpc-search (query &optional kind tag limit)
   "Search Saved nodes with substring QUERY and optional KIND/TAG/LIMIT."
   (let ((params (list :query query)))
