@@ -22,6 +22,7 @@ func convertDocument(accessPath, realPath string, doc *org.Document) IndexedFile
 			Level:           n.Level,
 			Title:           n.Title,
 			TodoKeyword:     n.TodoKeyword,
+			TodoRange:       model.ByteRange{Start: n.TodoRange.Start, End: n.TodoRange.End},
 			Priority:        n.Priority,
 			Kind:            n.Kind,
 			OrgID:           n.OrgID,

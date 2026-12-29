@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"memo/internal/config"
+	"memo/internal/document"
 	"memo/internal/socket"
 	"memo/internal/transport/lsp"
 	"memo/internal/transport/rpc"
@@ -41,8 +42,10 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 		return fmt.Errorf("lsp socket: %w", err)
 	}
 
+	docs := document.NewService()
 	rpcSrv := rpc.NewServer(rpc.Options{MaxMessageBytes: cfg.MaxMessageBytes})
-	lspSrv := lsp.NewServer(lsp.Options{MaxMessageBytes: cfg.MaxMessageBytes})
+	lspSrv := lsp.NewServer(lsp.Options{MaxMessageBytes: cfg.MaxMessageBytes, Document: docs})
+	docs.SetEditorClient(lspSrv)
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- rpcSrv.Serve(rpcLn) }()

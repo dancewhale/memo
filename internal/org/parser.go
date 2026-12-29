@@ -30,6 +30,7 @@ type Document struct {
 	Keywords      []Keyword `json:"keywords"`
 	Nodes         []Node    `json:"nodes"`
 	Links         []Link    `json:"links"`
+	Content       []byte    `json:"-"`
 }
 
 // Keyword is a #+KEY: value line outside blocks.
@@ -47,6 +48,7 @@ type Node struct {
 	Level           int        `json:"level"`
 	Title           string     `json:"title"`
 	TodoKeyword     string     `json:"todoKeyword"`
+	TodoRange       ByteRange  `json:"todoRange"`
 	Priority        string     `json:"priority"`
 	Tags            []string   `json:"tags"`
 	OrgID           string     `json:"orgID"`
@@ -166,6 +168,7 @@ func Parse(path string, content []byte) (*Document, error) {
 		Keywords:      []Keyword{},
 		Nodes:         []Node{},
 		Links:         []Link{},
+		Content:       content,
 	}
 	lines := splitLines(content)
 
@@ -207,6 +210,14 @@ func Parse(path string, content []byte) (*Document, error) {
 			node.HeadingRange = ByteRange{Start: ln.start, End: ln.content}
 			node.ChildSeqs = []int{}
 			node.Properties = []Property{}
+			// Locate the TODO keyword bytes in the original heading line.
+			if node.TodoKeyword != "" {
+				idx := len(m[1])
+				for idx < len(ln.text) && (ln.text[idx] == ' ' || ln.text[idx] == '\t') {
+					idx++
+				}
+				node.TodoRange = ByteRange{Start: ln.start + idx, End: ln.start + idx + len(node.TodoKeyword)}
+			}
 			headings = append(headings, headingInfo{lineIdx: i, node: node})
 		}
 	}

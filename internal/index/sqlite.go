@@ -35,6 +35,8 @@ var sqliteSchema = []string{
 		level INTEGER NOT NULL,
 		title TEXT NOT NULL,
 		todo_keyword TEXT NOT NULL,
+		todo_start INTEGER NOT NULL DEFAULT 0,
+		todo_end INTEGER NOT NULL DEFAULT 0,
 		priority TEXT NOT NULL,
 		kind TEXT NOT NULL,
 		org_id TEXT NOT NULL,
@@ -215,10 +217,10 @@ func (s *SQLiteStore) ApplyFile(ctx context.Context, data IndexedFile) (model.Fi
 			return model.File{}, err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO nodes
-			(file_id, seq, parent_seq, level, title, todo_keyword, priority, kind, org_id, child_seqs,
+			(file_id, seq, parent_seq, level, title, todo_keyword, todo_start, todo_end, priority, kind, org_id, child_seqs,
 			 heading_start, heading_end, subtree_start, subtree_end, body_start, body_end)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			fileID, n.Seq, n.ParentSeq, n.Level, n.Title, n.TodoKeyword, n.Priority, n.Kind, n.OrgID, string(children),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			fileID, n.Seq, n.ParentSeq, n.Level, n.Title, n.TodoKeyword, n.TodoRange.Start, n.TodoRange.End, n.Priority, n.Kind, n.OrgID, string(children),
 			n.HeadingRange.Start, n.HeadingRange.End, n.SubtreeRange.Start, n.SubtreeRange.End,
 			n.DirectBodyRange.Start, n.DirectBodyRange.End)
 		if err != nil {
@@ -429,7 +431,7 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 	}
 
 	rows, err := s.db.QueryContext(ctx, `SELECT n.id, n.file_id, n.seq, n.parent_seq, n.level, n.title, n.todo_keyword,
-		n.priority, n.kind, n.org_id, n.child_seqs,
+		n.todo_start, n.todo_end, n.priority, n.kind, n.org_id, n.child_seqs,
 		n.heading_start, n.heading_end, n.subtree_start, n.subtree_end, n.body_start, n.body_end
 		FROM nodes n JOIN files f ON f.id = n.file_id ORDER BY f.real_path, n.seq`)
 	if err != nil {
@@ -440,7 +442,7 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 		var n model.Node
 		var childJSON string
 		if err := rows.Scan(&n.ID, &n.FileID, &n.Seq, &n.ParentSeq, &n.Level, &n.Title, &n.TodoKeyword,
-			&n.Priority, &n.Kind, &n.OrgID, &childJSON,
+			&n.TodoRange.Start, &n.TodoRange.End, &n.Priority, &n.Kind, &n.OrgID, &childJSON,
 			&n.HeadingRange.Start, &n.HeadingRange.End, &n.SubtreeRange.Start, &n.SubtreeRange.End,
 			&n.DirectBodyRange.Start, &n.DirectBodyRange.End); err != nil {
 			rows.Close()

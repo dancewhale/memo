@@ -100,6 +100,8 @@ S1 暂不实现 document、index、domain、storage 业务逻辑，测试使用�
 
 ### 实现状态（原型）
 
+S4 原型位于 `internal/domain/op`（`Check`/`Compare`/`Plan` 契约）、`internal/domain/task/ops.go`（任务完成）、`internal/domain/relation/ops.go`（关系链接补写）、`internal/app`（单目标 Saved→Live 重试/确认/D94 确认后比较、批量分组部分成功与跨文件报告、D96 版本差异）及 `internal/document`（`memo/applyEdit` UTF-32 换算与在途门控、D91 原版本缓存、未打开文件原子替换、恢复等待）；`internal/transport/lsp` 实现 `document.EditorClient` 发出服务端 `memo/applyEdit` 请求。测试覆盖 D87–D103、D47、D110 的写入闭环、一次性重试、草稿保留与持久化状态。
+
 S3 原型位于 `internal/document`（会话令牌、不可变快照、版本等待/取消、D101 恢复等待、解析缓存、保存事件）与 `internal/transport/lsp`（`memo/documentSession` 下发、文档生命周期接入）；`elisp/memo-eglot-adapter.el` 集中封装 D119 内部接口，`elisp/test/run-adapter-test.sh` 通过模拟 LSP 服务验证立即发送、间接视图全文同步、撤销后全文恢复与 `memo/applyEdit` 校验/回滚。
 
 S2 原型位于 `internal/org`（子集解析器）、`internal/model`、`internal/index`（MemoryStore/SQLiteStore）、`internal/domain/{task,timeline,outline}` 与 `cmd/memo-index` 临时 CLI；测试覆盖中文/emoji/CRLF、块内标题、字节范围、抽屉/计划/LOGBOOK/链接、增量与全量重建一致、解析失败保留旧索引、任务/项目树/候选/诊断、工作日志归属与时间线筛选、完成事件与 CLOSED 回退。

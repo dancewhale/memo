@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ type testClient struct {
 type serverNotification struct {
 	Method string
 	Params json.RawMessage
+	ID     json.RawMessage
 }
 
 func startLSPServer(t *testing.T, opts Options) (*Server, string, func()) {
@@ -126,12 +128,13 @@ func (c *testClient) readMessage() (testResponse, serverNotification, bool) {
 	var probe struct {
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
+		ID     json.RawMessage `json:"id"`
 	}
 	if err := json.Unmarshal(buf, &probe); err != nil {
 		c.t.Fatalf("unmarshal %q: %v", buf, err)
 	}
 	if probe.Method != "" {
-		return testResponse{}, serverNotification{Method: probe.Method, Params: probe.Params}, true
+		return testResponse{}, serverNotification{Method: probe.Method, Params: probe.Params, ID: probe.ID}, true
 	}
 	var resp testResponse
 	if err := json.Unmarshal(buf, &resp); err != nil {
@@ -392,5 +395,61 @@ func TestUnknownMethod(t *testing.T) {
 	}
 	if string(resp.ID) != `"abc"` {
 		t.Fatalf("id not preserved: %s", resp.ID)
+	}
+}
+
+func TestApplyEditServerRequest(t *testing.T) {
+	srv, path, _ := startLSPServer(t, Options{})
+	c := dialLSP(t, path)
+	if r := c.request(1, "initialize", map[string]interface{}{}); r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	params := document.ApplyEditParams{
+		Session: "tok",
+		Edit: document.WorkspaceEdit{DocumentChanges: []document.TextDocumentEdit{{
+			TextDocument: document.VersionedTextDocumentIdentifier{URI: "file:///tmp/a.org", Version: 2},
+			Edits:        []document.TextEdit{{Range: document.Range{Start: document.Position{Line: 0, Character: 0}, End: document.Position{Line: 0, Character: 1}}, NewText: "X"}},
+		}}},
+	}
+	resultCh := make(chan document.ApplyEditResult, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, err := srv.ApplyEdit(context.Background(), document.ConnID(1), params)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		resultCh <- res
+	}()
+	var req serverNotification
+	for i := 0; i < 10; i++ {
+		resp, note, isNote := c.readMessage()
+		_ = resp
+		if isNote && note.Method == "memo/applyEdit" {
+			req = note
+			break
+		}
+	}
+	if req.Method != "memo/applyEdit" || len(req.ID) == 0 {
+		t.Fatalf("server request not received: %+v", req)
+	}
+	var p document.ApplyEditParams
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Session != "tok" || len(p.Edit.DocumentChanges) != 1 || p.Edit.DocumentChanges[0].TextDocument.Version != 2 || p.Edit.DocumentChanges[0].Edits[0].NewText != "X" {
+		t.Fatalf("params = %+v", p)
+	}
+	// Reply as Emacs would.
+	c.sendRaw(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"applied":true,"persistence":"buffer-only"}}`, string(req.ID)))
+	select {
+	case res := <-resultCh:
+		if !res.Applied || res.Persistence != "buffer-only" {
+			t.Fatalf("result = %+v", res)
+		}
+	case err := <-errCh:
+		t.Fatal(err)
+	case <-time.After(time.Second):
+		t.Fatal("ApplyEdit did not return")
 	}
 }

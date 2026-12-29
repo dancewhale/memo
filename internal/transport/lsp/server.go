@@ -78,6 +78,22 @@ func NewServer(opts Options) *Server {
 // DocumentService returns the document service used by this server.
 func (s *Server) DocumentService() *document.Service { return s.docs }
 
+// ApplyEdit implements document.EditorClient by sending a memo/applyEdit
+// server request on the connection identified by connID (D118, D128).
+func (s *Server) ApplyEdit(ctx context.Context, connID document.ConnID, params document.ApplyEditParams) (document.ApplyEditResult, error) {
+	s.mu.Lock()
+	conn := s.conns[uint64(connID)]
+	s.mu.Unlock()
+	if conn == nil {
+		return document.ApplyEditResult{}, document.ErrSessionChanged
+	}
+	var res document.ApplyEditResult
+	if err := conn.Call(ctx, "memo/applyEdit", params, &res); err != nil {
+		return document.ApplyEditResult{}, err
+	}
+	return res, nil
+}
+
 // Serve accepts connections until the listener is closed or the server shuts
 // down.
 func (s *Server) Serve(l net.Listener) error {

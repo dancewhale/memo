@@ -22,16 +22,31 @@ type Service struct {
 	subs   map[chan SavedEvent]struct{}
 
 	tokenGen func() string
+
+	editor EditorClient
+
+	cacheMu sync.Mutex
+	cache   map[string]*originalCache
 }
 
+type originalCache struct {
+	entries map[string][]byte
+	order   []string
+}
+
+const originalCacheLimit = 8
+
 type session struct {
-	token          SessionToken
-	key            SessionKey
-	accessPath     string
-	realPath       string
-	current        *Snapshot
-	restorePending bool
-	waitCh         chan struct{}
+	token            SessionToken
+	key              SessionKey
+	uri              string
+	accessPath       string
+	realPath         string
+	current          *Snapshot
+	restorePending   bool
+	applyInFlight    bool
+	applyBaseVersion int
+	waitCh           chan struct{}
 }
 
 // NewService creates an empty document service.
@@ -41,7 +56,15 @@ func NewService() *Service {
 		byKey:    make(map[SessionKey]SessionToken),
 		subs:     make(map[chan SavedEvent]struct{}),
 		tokenGen: randomToken,
+		cache:    make(map[string]*originalCache),
 	}
+}
+
+// SetEditorClient configures the LSP transport used for memo/applyEdit.
+func (s *Service) SetEditorClient(e EditorClient) {
+	s.mu.Lock()
+	s.editor = e
+	s.mu.Unlock()
 }
 
 func randomToken() string {
@@ -85,6 +108,7 @@ func (s *Service) Open(connID ConnID, uri string, version int, text string) (Ses
 	sess := &session{
 		token:      token,
 		key:        key,
+		uri:        uri,
 		accessPath: accessPath,
 		realPath:   realPath,
 		current:    snap,
@@ -132,10 +156,12 @@ func (s *Service) Change(connID ConnID, uri string, version int, changes []Conte
 	if version <= sess.current.version {
 		return ErrVersionNotIncreasing
 	}
-	newText, full, err := applyContentChanges(sess.current.bytes(), changes)
+	oldSnap := sess.current
+	newText, full, err := applyContentChanges(oldSnap.bytes(), changes)
 	if err != nil {
 		return err
 	}
+	s.cacheStore(sess.realPath, oldSnap.hash, oldSnap.bytes())
 	restore := sess.restorePending
 	if full && restore {
 		restore = false
@@ -219,6 +245,20 @@ func (s *Service) Wait(ctx context.Context, ref SessionRef, timeout time.Duratio
 			return nil, ErrSessionChanged
 		}
 		cur := sess.current
+		// D128 in-flight gate: versions above the apply base version are not
+		// ready until the applyEdit response arrives.
+		if sess.applyInFlight && cur.version > sess.applyBaseVersion {
+			waitCh := sess.waitCh
+			s.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-timeoutCh:
+				return nil, ErrSyncTimeout
+			}
+		}
 		if cur.version > ref.Version {
 			s.mu.Unlock()
 			return nil, ErrVersionAhead
@@ -347,4 +387,127 @@ func resolveURI(uri string) (accessPath, realPath string, err error) {
 		return "", "", err
 	}
 	return accessPath, realPath, nil
+}
+
+// ActiveSession reports whether exactly one active Live session exists for
+// realPath. Zero sessions means the file is confirmed closed for this service;
+// more than one returns ErrMultiSessionAmbiguous (D128).
+func (s *Service) ActiveSession(realPath string) (SessionToken, bool, error) {
+	rp, err := resolveFSPath(realPath)
+	if err == nil {
+		realPath = rp
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var tokens []SessionToken
+	for token, sess := range s.sessions {
+		if sess.realPath == realPath {
+			tokens = append(tokens, token)
+		}
+	}
+	switch len(tokens) {
+	case 0:
+		return "", false, nil
+	case 1:
+		return tokens[0], true, nil
+	default:
+		return "", true, ErrMultiSessionAmbiguous
+	}
+}
+
+// ReadSaved reads the current saved file content, caches it by content hash
+// (bounded recent cache) and returns the content and SHA-256 hex digest.
+func (s *Service) ReadSaved(ctx context.Context, realPath string) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	rp, err := resolveFSPath(realPath)
+	if err != nil {
+		return nil, "", ErrPathError
+	}
+	content, err := os.ReadFile(rp)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, "", ErrFileNotFound
+		}
+		return nil, "", ErrPathError
+	}
+	cp := make([]byte, len(content))
+	copy(cp, content)
+	hash := contentHash(cp)
+	s.cacheStore(rp, hash, cp)
+	return cp, hash, nil
+}
+
+// OriginalContent returns content for a specific realPath+hash from, in order:
+// matching disk content, the recent saved/snapshot cache, or active Live
+// snapshots (D91, D128). It never substitutes another version.
+func (s *Service) OriginalContent(realPath, hash string) ([]byte, bool) {
+	if hash == "" {
+		return nil, false
+	}
+	rp, err := resolveFSPath(realPath)
+	if err == nil {
+		realPath = rp
+	}
+	// 1. Disk content if it matches the requested hash.
+	if content, err := os.ReadFile(realPath); err == nil && contentHash(content) == hash {
+		cp := make([]byte, len(content))
+		copy(cp, content)
+		return cp, true
+	}
+	// 2. Recent saved/snapshot cache.
+	if content, ok := s.cacheGet(realPath, hash); ok {
+		return content, true
+	}
+	// 3. Active Live snapshots.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if sess.realPath == realPath && sess.current.hash == hash {
+			return sess.current.Text(), true
+		}
+	}
+	return nil, false
+}
+
+func (s *Service) cacheStore(realPath, hash string, content []byte) {
+	if hash == "" || content == nil {
+		return
+	}
+	cp := make([]byte, len(content))
+	copy(cp, content)
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	c := s.cache[realPath]
+	if c == nil {
+		c = &originalCache{entries: make(map[string][]byte)}
+		s.cache[realPath] = c
+	}
+	if _, exists := c.entries[hash]; exists {
+		return
+	}
+	c.entries[hash] = cp
+	c.order = append(c.order, hash)
+	if len(c.order) > originalCacheLimit {
+		old := c.order[0]
+		c.order = c.order[1:]
+		delete(c.entries, old)
+	}
+}
+
+func (s *Service) cacheGet(realPath, hash string) ([]byte, bool) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	c := s.cache[realPath]
+	if c == nil {
+		return nil, false
+	}
+	content, ok := c.entries[hash]
+	if !ok {
+		return nil, false
+	}
+	cp := make([]byte, len(content))
+	copy(cp, content)
+	return cp, true
 }

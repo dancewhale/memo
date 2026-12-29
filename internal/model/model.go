@@ -79,6 +79,7 @@ type Node struct {
 	Level           int        `json:"level"`
 	Title           string     `json:"title"`
 	TodoKeyword     string     `json:"todoKeyword"`
+	TodoRange       ByteRange  `json:"todoRange"`
 	Priority        string     `json:"priority"`
 	Kind            string     `json:"kind"`
 	OrgID           string     `json:"orgId"`

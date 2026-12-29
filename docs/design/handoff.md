@@ -1,6 +1,6 @@
 # 架构讨论续接
 
-更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1 进程与双协议骨架原型**、**S2 只读索引原型**和 **S3 文档 Live 协作与 Eglot 适配原型**已实现（`internal/document` 文档服务、LSP 会话令牌与快照接入、`elisp/memo-eglot-adapter.el` 适配模块及其集成测试），其余切片仍待实施。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
+更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1–S4 原型均已实现**（双协议骨架、只读索引、文档 Live 协作与 Eglot 适配、写入安全闭环：`internal/domain/op`、`internal/app`、`internal/document` 写回/原版本/未打开原子写入与 `memo/applyEdit` 在途门控），仅 S5 存储隔离与外部适配仍待实施。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
 
 ## 新会话先读
 
@@ -69,7 +69,7 @@
 
 ## 下一轮建议
 
-S3 文档 Live 协作与 Eglot 适配原型已落地（D127、D118、D119）。建议下一步实现 **S4 写入安全闭环**：领域 `Check`/`Compare`/`Plan` 操作、应用层单目标与批量编排、结果模型、Go 侧 `memo/applyEdit` 生成与持久化处理（含 D128 在途门控）以及未打开文件原子替换。
+S4 写入安全闭环原型已落地（D128、D87–D103）。建议下一步实现 **S5 存储隔离、重建与外部适配**：原始数据根与索引根分离、`RawStore`、索引观察/后台退避/重建切换与外部适配器；也可开始整合真实业务 RPC 方法字段。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 
