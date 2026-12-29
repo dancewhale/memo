@@ -35,6 +35,7 @@
     (check (derived-mode-p 'memo-ui-tasks-mode) "tasks mode")
     (check (string-match-p "搜索服务" (buffer-string)) "task row rendered")
     (check (string-match-p "coverage: complete" header-line-format) "header coverage")
+    (check (string-match-p "diagnostics: 1" header-line-format) "header diagnostics count")
     (goto-char (point-min))
     (search-forward "搜索服务")
     (let ((res (memo-ui-complete-task)))
@@ -211,6 +212,30 @@
                                       (equal (plist-get (plist-get p :node) :orgId) "task-3"))
                                     (append (plist-get resp :projects) nil)))))
          "converted project appears in project query")
+
+  ;; Tasks view convert shortcut for the fourth task.
+  (memo-ui--refresh-tasks memo-ui-tasks-buffer)
+  (with-current-buffer memo-ui-tasks-buffer
+    (goto-char (point-min))
+    (search-forward "第四个任务")
+    (let ((res (memo-ui-convert-task-at-point)))
+      (check (equal (plist-get res :category) "applied") "tasks view convert applied: %S" res)))
+  (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
+    (check (string-match-p "\\* PROJ 第四个任务" content) "fourth task converted in file"))
+  (check (wait-until 4 (lambda ()
+                         (let ((resp (memo-rpc-tasks)))
+                           (cl-some (lambda (p)
+                                      (equal (plist-get (plist-get p :node) :orgId) "task-4"))
+                                    (append (plist-get resp :projects) nil)))))
+         "fourth task appears in project query")
+
+  ;; Diagnostics view shows kind/state conflict.
+  (memo-ui-diagnostics)
+  (with-current-buffer memo-ui-diagnostics-buffer
+    (check (derived-mode-p 'memo-ui-diagnostics-mode) "diagnostics mode")
+    (check (string-match-p "kind-state-conflict" (buffer-string)) "conflict diagnostic shown")
+    (check (string-match-p "conflict-1" (buffer-string)) "diagnostic org id shown")
+    (check (string-match-p "diagnostics: 1" header-line-format) "diagnostics header count"))
 
   ;; Project tree view shows nested converted project and tasks.
   (memo-ui-projects)

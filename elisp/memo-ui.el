@@ -27,6 +27,7 @@
 (defvar memo-ui-candidates-buffer "*Memo Candidates*")
 (defvar memo-ui-relations-buffer "*Memo Relations*")
 (defvar memo-ui-projects-buffer "*Memo Projects*")
+(defvar memo-ui-diagnostics-buffer "*Memo Diagnostics*")
 
 (defcustom memo-ui-timeline-page-size 50
   "Number of timeline entries per page."
@@ -84,6 +85,8 @@
 
 (define-key memo-ui-tasks-mode-map (kbd "g") #'memo-ui-refresh)
 (define-key memo-ui-tasks-mode-map (kbd "c") #'memo-ui-complete-task)
+(define-key memo-ui-tasks-mode-map (kbd "C") #'memo-ui-convert-task-at-point)
+(define-key memo-ui-tasks-mode-map (kbd "d") #'memo-ui-diagnostics)
 (define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
 
@@ -140,16 +143,19 @@
                              (current-buffer)
                            (get-buffer-create memo-ui-tasks-buffer))))
          (filter (with-current-buffer buf memo-ui--tasks-filter))
-         (parsed (memo-ui--task-entries resp filter)))
+         (parsed (memo-ui--task-entries resp filter))
+         (diag-count (length (append (plist-get resp :diagnostics) nil))))
     (with-current-buffer buf
       (unless (derived-mode-p 'memo-ui-tasks-mode)
         (memo-ui-tasks-mode))
       (setq memo-ui--tasks (nth 1 parsed))
       (setq tabulated-list-entries (nth 0 parsed))
       (setq header-line-format
-            (format "%s | %s"
+            (format "%s | %s%s"
                     (memo-ui--coverage-text (plist-get resp :coverage))
-                    (memo-ui--filter-summary filter)))
+                    (memo-ui--filter-summary filter)
+                    (if (> diag-count 0)
+                        (format " | diagnostics: %d" diag-count) "")))
       (tabulated-list-print t)
       (goto-char (point-min)))
     resp))
@@ -303,6 +309,7 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-diagnostics-mode) (memo-ui--refresh-diagnostics (current-buffer)))
    ((derived-mode-p 'memo-ui-projects-mode) (memo-ui--refresh-projects (current-buffer)))
    ((derived-mode-p 'memo-ui-relations-mode)
     (let ((p memo-ui--relations-params))
@@ -486,9 +493,14 @@ content when the original basis was unavailable."
                         (and task (plist-get (plist-get task :node) :title))))
                     (and cand-entry (plist-get (plist-get cand-entry :node) :title)))))
     (unless file (user-error "No source file for this line"))
-    (let ((buf (find-file-noselect file t)))
+    (let* ((orgid (get-text-property (line-beginning-position) 'memo-ui-orgid))
+           (buf (find-file-noselect file t)))
       (pop-to-buffer buf)
       (goto-char (point-min))
+      (when (and (or (null title) (string-empty-p title))
+                 (stringp orgid) (not (string-empty-p orgid)))
+        (unless (re-search-forward (concat "^[ \t]*:ID:[ \t]+" (regexp-quote orgid) "[ \t]*$") nil t)
+          (message "Memo: node ID %S not found in %s" orgid file)))
       (when (and title (not (string-empty-p title)))
         (unless (re-search-forward
                  (concat "^\\*+\\s-+\\(?:[A-Z]+\\s-+\\)?\\(?:\\[[#][A-Za-z0-9]+\\]\\s-+\\)?"
@@ -572,6 +584,32 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                       :savedHash (memo-ui--file-hash file)
                       :preconditions (list :expectedState state))))
       (memo-ui--send-bind bind))))
+
+(defun memo-ui-convert-task-at-point ()
+  "Convert the formal task at point in the tasks view to a project (D54)."
+  (interactive)
+  (let* ((task (memo-ui--task-at-point))
+         (node (and task (plist-get task :node)))
+         (file (and task (plist-get task :file)))
+         (id (and node (plist-get node :orgId)))
+         (state (and node (plist-get node :todoKeyword)))
+         (kind (and node (downcase (string-trim (or (plist-get node :kind) ""))))))
+    (cond
+     ((not task) (user-error "No task on this line"))
+     ((not (equal kind "task")) (user-error "Not a formal task"))
+     ((or (null state) (string-empty-p state) (equal state "PROJ"))
+      (user-error "Task has no TODO state"))
+     (t
+      (let* ((bind (list :operation "task.convert-project"
+                         :target (list :kind "node" :orgId id)
+                         :realPath (plist-get file :realPath)
+                         :accessPath (plist-get file :accessPath)
+                         :readMode "saved"
+                         :savedHash (plist-get file :contentHash)
+                         :preconditions (list :expectedState state)))
+             (res (memo-ui--send-bind bind)))
+        (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
+        res)))))
 
 ;;; Timeline view
 
@@ -775,6 +813,61 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
   (let* ((resp (memo-rpc-coverage scope))
          (buf (get-buffer-create memo-ui-coverage-buffer)))
     (memo-ui--render-coverage resp buf)
+    (pop-to-buffer buf)))
+
+;;; Diagnostics view
+
+(define-derived-mode memo-ui-diagnostics-mode special-mode "Memo-Diagnostics"
+  "Major mode for Memo task/project diagnostics.")
+
+(define-key memo-ui-diagnostics-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-diagnostics-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-diagnostics-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--render-diagnostics (resp &optional buffer)
+  "Render diagnostics from tasks response RESP into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-diagnostics-buffer)))
+         (diags (append (plist-get resp :diagnostics) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-diagnostics-mode)
+        (memo-ui-diagnostics-mode))
+      (setq header-line-format
+            (format "%s | diagnostics: %d"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (length diags)))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if (null diags)
+            (insert "No diagnostics.\n")
+          (dolist (d diags)
+            (let ((start (point)))
+              (insert (format "%s  %s  node=%s  %s\n"
+                              (or (plist-get d :code) "")
+                              (or (plist-get d :message) "")
+                              (or (plist-get d :orgId) "")
+                              (or (plist-get d :realPath) "")))
+              (put-text-property start (point) 'memo-ui-file (plist-get d :realPath))
+              (put-text-property start (point) 'memo-ui-title nil)
+              (put-text-property start (point) 'memo-ui-orgid (plist-get d :orgId))
+              (put-text-property start (point) 'memo-ui-entry d))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-diagnostics (&optional buffer)
+  "Refresh diagnostics view in BUFFER."
+  (let* ((resp (memo-rpc-tasks))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-diagnostics-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-diagnostics-buffer)))))
+    (memo-ui--render-diagnostics resp buf)
+    resp))
+
+(defun memo-ui-diagnostics ()
+  "Open the Memo diagnostics view."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-diagnostics-buffer)))
+    (memo-ui--refresh-diagnostics buf)
     (pop-to-buffer buf)))
 
 ;;; Projects view

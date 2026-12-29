@@ -56,6 +56,18 @@ cat >"$org" <<'ORG'
 :NEXT: t
 :END:
 转换正文
+** TODO 第四个任务
+:PROPERTIES:
+:ID: task-4
+:KIND: task
+:END:
+任务四正文
+** PROJ 冲突任务
+:PROPERTIES:
+:ID: conflict-1
+:KIND: task
+:END:
+冲突正文
 ORG
 (cd "$root" && go build -o "$tmp/memo-bin" ./cmd/memo)
 XDG_RUNTIME_DIR="$tmp/run" "$tmp/memo-bin" \
