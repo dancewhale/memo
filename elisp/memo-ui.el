@@ -699,9 +699,9 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
 
 ;;; Task/project creation
 
-(defun memo-ui--append-property-node (heading kind properties)
+(defun memo-ui--append-property-node (heading kind properties &optional body)
   "Append a new Org heading with generated ID, KIND and PROPERTIES.
-Returns the generated Org ID."
+Inserts optional BODY after the property drawer. Returns the generated Org ID."
   (unless (derived-mode-p 'org-mode)
     (user-error "Not in an Org buffer"))
   (unless buffer-file-name
@@ -716,7 +716,9 @@ Returns the generated Org ID."
       (insert (format ":KIND: %s\n" kind))
       (dolist (kv properties)
         (insert (format ":%s: %s\n" (car kv) (cdr kv))))
-      (insert ":END:\n"))
+      (insert ":END:\n")
+      (when (and (stringp body) (not (string-empty-p body)))
+        (insert body "\n")))
     (save-buffer)
     id))
 
@@ -749,15 +751,10 @@ Uses generated Org ID, KIND journal and candidate CREATED timestamp."
                      (read-string "Body (optional): ")))
   (unless (and (stringp title) (not (string-empty-p title)))
     (user-error "Title is required"))
-  (let ((id (memo-ui--append-property-node
-             title "journal"
-             (list (cons "CREATED" (memo-ui--org-timestamp-now))))))
-    (when (and (stringp body) (not (string-empty-p body)))
-      (save-excursion
-        (goto-char (point-max))
-        (insert body "\n")
-        (save-buffer)))
-    id))
+  (memo-ui--append-property-node
+   title "journal"
+   (list (cons "CREATED" (memo-ui--org-timestamp-now)))
+   body))
 
 (define-derived-mode memo-ui-journals-mode special-mode "Memo-Journals"
   "Major mode for the Memo journals view.")
@@ -816,6 +813,48 @@ Uses generated Org ID, KIND journal and candidate CREATED timestamp."
   (let ((buf (get-buffer-create memo-ui-journals-buffer)))
     (memo-ui--refresh-journals buf filter)
     (pop-to-buffer buf)))
+
+(defun memo-ui-journals-date (date)
+  "Open journals view filtered to DATE (YYYY-MM-DD)."
+  (interactive "sDate (YYYY-MM-DD): ")
+  (memo-ui-journals (when (and date (not (string-empty-p date)))
+                      (list :date date))))
+
+(defun memo-ui-journals-filter (filter)
+  "Open journals view prompting for date/range/tag FILTER."
+  (interactive "xFilter plist (optional): ")
+  (let* ((f (if (listp filter) filter nil))
+         (date (read-string "Date YYYY-MM-DD (empty=none): " (or (plist-get f :date) "")))
+         (from (read-string "From YYYY-MM-DD (empty=none): " (or (plist-get f :from) "")))
+         (to (read-string "To YYYY-MM-DD (empty=none): " (or (plist-get f :to) "")))
+         (tag (read-string "Tag (empty=none): " (or (plist-get f :tag) "")))
+         (new nil))
+    (dolist (pair (list (cons :date date) (cons :from from) (cons :to to) (cons :tag tag)))
+      (unless (string-empty-p (cdr pair))
+        (setq new (plist-put new (car pair) (cdr pair)))))
+    (memo-ui-journals new)))
+
+(defun memo-ui-add-note (title &optional body)
+  "Append a new Note heading to the current Org file (D58 prototype)."
+  (interactive (list (read-string "Note title: ")
+                     (read-string "Body (optional): ")))
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (memo-ui--append-property-node
+   title "note"
+   (list (cons "CREATED" (memo-ui--org-timestamp-now)))
+   body))
+
+(defun memo-ui-add-question (title &optional body)
+  "Append a new Question heading to the current Org file (prototype)."
+  (interactive (list (read-string "Question title: ")
+                     (read-string "Body (optional): ")))
+  (unless (and (stringp title) (not (string-empty-p title)))
+    (user-error "Title is required"))
+  (memo-ui--append-property-node
+   title "question"
+   (list (cons "CREATED" (memo-ui--org-timestamp-now)))
+   body))
 
 ;;; Worklog creation
 
