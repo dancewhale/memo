@@ -1,6 +1,6 @@
 # 架构讨论续接
 
-更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1 进程与双协议骨架原型已实现**（`cmd/memo`、`internal/{config,socket,jsonrpc,transport/{rpc,lsp}}`，含单测与 Emacs `jsonrpc.el`/Eglot 联调验证），其余切片仍待实施。
+更新于 2026-12-29。当前处于 **L4 后端架构设计**，已完成 L3 数据架构收尾审查，最新决策为 **D129**。S1–S5 接口设计已完成；**S1 进程与双协议骨架原型已实现**（`cmd/memo`、`internal/{config,socket,jsonrpc,transport/{rpc,lsp}}`，含单测与 Emacs `jsonrpc.el`/Eglot 联调验证），其余切片仍待实施。旧 Elisp 与 Go 代码已移至 `legacy/`，新代码保留在根目录。
 
 ## 新会话先读
 

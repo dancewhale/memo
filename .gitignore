@@ -1,6 +1,6 @@
-golib/*.so
-golib/memo
-golib/server
+legacy/golib/*.so
+legacy/golib/memo
+legacy/golib/server
 server
 
 *.db
