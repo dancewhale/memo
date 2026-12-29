@@ -144,6 +144,12 @@ func NewSQLiteStore(ctx context.Context, dsn string) (*SQLiteStore, error) {
 			return nil, fmt.Errorf("init schema: %w", err)
 		}
 	}
+	// The index is rebuildable derived data; NORMAL synchronous reduces fsync
+	// cost for per-file commits while keeping crash consistency (D129).
+	if _, err := db.ExecContext(ctx, `PRAGMA synchronous=NORMAL`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("set pragma: %w", err)
+	}
 	return &SQLiteStore{db: db}, nil
 }
 
@@ -433,11 +439,31 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 		return nil, err
 	}
 	ds.Files = files
-	fileIDs := make(map[int64]bool, len(files))
-	for _, f := range files {
-		fileIDs[f.ID] = true
-	}
 
+	nodes, err := s.loadNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.attachNodeDetails(ctx, nodes); err != nil {
+		return nil, err
+	}
+	ds.Nodes = nodes
+
+	links, err := s.loadLinks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ds.Links = links
+
+	records, err := s.loadRecords(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ds.Records = records
+	return ds, nil
+}
+
+func (s *SQLiteStore) loadNodes(ctx context.Context) ([]model.Node, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT n.id, n.file_id, n.seq, n.parent_seq, n.level, n.title, n.todo_keyword,
 		n.todo_start, n.todo_end, n.priority, n.kind, n.org_id, n.child_seqs,
 		n.heading_start, n.heading_end, n.subtree_start, n.subtree_end, n.body_start, n.body_end
@@ -445,6 +471,7 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var nodes []model.Node
 	for rows.Next() {
 		var n model.Node
@@ -453,7 +480,6 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 			&n.TodoRange.Start, &n.TodoRange.End, &n.Priority, &n.Kind, &n.OrgID, &childJSON,
 			&n.HeadingRange.Start, &n.HeadingRange.End, &n.SubtreeRange.Start, &n.SubtreeRange.End,
 			&n.DirectBodyRange.Start, &n.DirectBodyRange.End); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		if childJSON != "" {
@@ -461,133 +487,109 @@ func (s *SQLiteStore) LoadDataset(ctx context.Context) (*model.Dataset, error) {
 		}
 		nodes = append(nodes, n)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range nodes {
-		n := &nodes[i]
-		if err := s.fillNodeDetails(ctx, n); err != nil {
-			return nil, err
-		}
-		ds.Nodes = append(ds.Nodes, *n)
-	}
-
-	lrows, err := s.db.QueryContext(ctx, `SELECT l.id, l.file_id, l.node_seq, l.raw, l.target, l.description,
-		l.protocol, l.path, l.target_source, l.target_id, l.range_start, l.range_end
-		FROM links l JOIN files f ON f.id = l.file_id ORDER BY f.real_path, l.node_seq, l.range_start, l.id`)
-	if err != nil {
-		return nil, err
-	}
-	defer lrows.Close()
-	for lrows.Next() {
-		var l model.Link
-		if err := lrows.Scan(&l.ID, &l.FileID, &l.NodeSeq, &l.Raw, &l.Target, &l.Description,
-			&l.Protocol, &l.Path, &l.TargetSource, &l.TargetID, &l.Range.Start, &l.Range.End); err != nil {
-			return nil, err
-		}
-		ds.Links = append(ds.Links, l)
-	}
-	if err := lrows.Err(); err != nil {
-		return nil, err
-	}
-	lrows.Close()
-	rrows, err := s.db.QueryContext(ctx, `SELECT domain, id, version, content_hash, data FROM records ORDER BY domain, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rrows.Close()
-	for rrows.Next() {
-		var rec model.Record
-		if err := rrows.Scan(&rec.Domain, &rec.ID, &rec.Version, &rec.ContentHash, &rec.Data); err != nil {
-			return nil, err
-		}
-		rec.Data = append([]byte(nil), rec.Data...)
-		ds.Records = append(ds.Records, rec)
-	}
-	return ds, rrows.Err()
+	return nodes, rows.Err()
 }
 
-func (s *SQLiteStore) fillNodeDetails(ctx context.Context, n *model.Node) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT tag FROM node_tags WHERE node_id = ? ORDER BY position`, n.ID)
+func (s *SQLiteStore) attachNodeDetails(ctx context.Context, nodes []model.Node) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	indexByID := make(map[int64]int, len(nodes))
+	for i := range nodes {
+		indexByID[nodes[i].ID] = i
+	}
+	// Tags
+	rows, err := s.db.QueryContext(ctx, `SELECT node_id, tag FROM node_tags ORDER BY node_id, position`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
+		var id int64
 		var tag string
-		if err := rows.Scan(&tag); err != nil {
+		if err := rows.Scan(&id, &tag); err != nil {
 			rows.Close()
 			return err
 		}
-		n.Tags = append(n.Tags, tag)
+		if i, ok := indexByID[id]; ok {
+			nodes[i].Tags = append(nodes[i].Tags, tag)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
-
-	prows, err := s.db.QueryContext(ctx, `SELECT key, value FROM node_properties WHERE node_id = ? ORDER BY position`, n.ID)
+	// Properties
+	rows, err = s.db.QueryContext(ctx, `SELECT node_id, key, value FROM node_properties ORDER BY node_id, position`)
 	if err != nil {
 		return err
 	}
-	for prows.Next() {
+	for rows.Next() {
+		var id int64
 		var p model.Property
-		if err := prows.Scan(&p.Key, &p.Value); err != nil {
-			prows.Close()
+		if err := rows.Scan(&id, &p.Key, &p.Value); err != nil {
+			rows.Close()
 			return err
 		}
-		n.Properties = append(n.Properties, p)
+		if i, ok := indexByID[id]; ok {
+			nodes[i].Properties = append(nodes[i].Properties, p)
+		}
 	}
-	prows.Close()
-	if err := prows.Err(); err != nil {
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return err
 	}
-
-	plrows, err := s.db.QueryContext(ctx, `SELECT kind, raw, active, year, month, day, has_time, hour, minute, has_end_time, end_hour, end_minute
-		FROM planning_entries WHERE node_id = ? ORDER BY kind, position`, n.ID)
+	// Planning
+	rows, err = s.db.QueryContext(ctx, `SELECT node_id, kind, raw, active, year, month, day, has_time, hour, minute, has_end_time, end_hour, end_minute
+		FROM planning_entries ORDER BY node_id, kind, position`)
 	if err != nil {
 		return err
 	}
-	for plrows.Next() {
+	for rows.Next() {
+		var id int64
 		var kind string
 		var ts model.Timestamp
 		var active, hasTime, hasEndTime int
-		if err := plrows.Scan(&kind, &ts.Raw, &active, &ts.Year, &ts.Month, &ts.Day, &hasTime, &ts.Hour, &ts.Minute, &hasEndTime, &ts.EndHour, &ts.EndMinute); err != nil {
-			plrows.Close()
+		if err := rows.Scan(&id, &kind, &ts.Raw, &active, &ts.Year, &ts.Month, &ts.Day, &hasTime, &ts.Hour, &ts.Minute, &hasEndTime, &ts.EndHour, &ts.EndMinute); err != nil {
+			rows.Close()
 			return err
 		}
 		ts.Active = active != 0
 		ts.HasTime = hasTime != 0
 		ts.HasEndTime = hasEndTime != 0
+		i, ok := indexByID[id]
+		if !ok {
+			continue
+		}
 		switch kind {
 		case "scheduled":
-			n.Planning.Scheduled = append(n.Planning.Scheduled, ts)
+			nodes[i].Planning.Scheduled = append(nodes[i].Planning.Scheduled, ts)
 		case "deadline":
-			n.Planning.Deadline = append(n.Planning.Deadline, ts)
+			nodes[i].Planning.Deadline = append(nodes[i].Planning.Deadline, ts)
 		case "closed":
-			n.Planning.Closed = append(n.Planning.Closed, ts)
+			nodes[i].Planning.Closed = append(nodes[i].Planning.Closed, ts)
 		}
 	}
-	plrows.Close()
-	if err := plrows.Err(); err != nil {
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return err
 	}
-
-	erows, err := s.db.QueryContext(ctx, `SELECT seq, type, target_state, from_state,
+	// Log events
+	rows, err = s.db.QueryContext(ctx, `SELECT node_id, seq, type, target_state, from_state,
 		ts_raw, ts_active, ts_year, ts_month, ts_day, ts_has_time, ts_hour, ts_minute, ts_has_end_time, ts_end_hour, ts_end_minute,
 		has_end_ts, end_ts_raw, end_ts_active, end_ts_year, end_ts_month, end_ts_day, end_ts_has_time, end_ts_hour, end_ts_minute,
 		duration, raw, range_start, range_end
-		FROM log_events WHERE node_id = ? ORDER BY seq`, n.ID)
+		FROM log_events ORDER BY node_id, seq`)
 	if err != nil {
 		return err
 	}
-	defer erows.Close()
-	for erows.Next() {
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
 		var ev model.LogEvent
 		var ts, end model.Timestamp
 		var tsActive, tsHasTime, tsHasEndTime int
 		var hasEndTS, endActive, endHasTime int
-		if err := erows.Scan(&ev.Seq, &ev.Type, &ev.TargetState, &ev.FromState,
+		if err := rows.Scan(&id, &ev.Seq, &ev.Type, &ev.TargetState, &ev.FromState,
 			&ts.Raw, &tsActive, &ts.Year, &ts.Month, &ts.Day, &tsHasTime, &ts.Hour, &ts.Minute, &tsHasEndTime, &ts.EndHour, &ts.EndMinute,
 			&hasEndTS, &end.Raw, &endActive, &end.Year, &end.Month, &end.Day, &endHasTime, &end.Hour, &end.Minute,
 			&ev.Duration, &ev.Raw, &ev.Range.Start, &ev.Range.End); err != nil {
@@ -602,9 +604,49 @@ func (s *SQLiteStore) fillNodeDetails(ctx context.Context, n *model.Node) error 
 			end.HasTime = endHasTime != 0
 			ev.EndTimestamp = &end
 		}
-		n.LogEvents = append(n.LogEvents, ev)
+		if i, ok := indexByID[id]; ok {
+			nodes[i].LogEvents = append(nodes[i].LogEvents, ev)
+		}
 	}
-	return erows.Err()
+	return rows.Err()
+}
+
+func (s *SQLiteStore) loadLinks(ctx context.Context) ([]model.Link, error) {
+	lrows, err := s.db.QueryContext(ctx, `SELECT l.id, l.file_id, l.node_seq, l.raw, l.target, l.description,
+		l.protocol, l.path, l.target_source, l.target_id, l.range_start, l.range_end
+		FROM links l JOIN files f ON f.id = l.file_id ORDER BY f.real_path, l.node_seq, l.range_start, l.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer lrows.Close()
+	links := []model.Link{}
+	for lrows.Next() {
+		var l model.Link
+		if err := lrows.Scan(&l.ID, &l.FileID, &l.NodeSeq, &l.Raw, &l.Target, &l.Description,
+			&l.Protocol, &l.Path, &l.TargetSource, &l.TargetID, &l.Range.Start, &l.Range.End); err != nil {
+			return nil, err
+		}
+		links = append(links, l)
+	}
+	return links, lrows.Err()
+}
+
+func (s *SQLiteStore) loadRecords(ctx context.Context) ([]model.Record, error) {
+	rrows, err := s.db.QueryContext(ctx, `SELECT domain, id, version, content_hash, data FROM records ORDER BY domain, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rrows.Close()
+	records := []model.Record{}
+	for rrows.Next() {
+		var rec model.Record
+		if err := rrows.Scan(&rec.Domain, &rec.ID, &rec.Version, &rec.ContentHash, &rec.Data); err != nil {
+			return nil, err
+		}
+		rec.Data = append([]byte(nil), rec.Data...)
+		records = append(records, rec)
+	}
+	return records, rrows.Err()
 }
 
 func (s *SQLiteStore) ApplyRecord(ctx context.Context, rec model.Record) error {

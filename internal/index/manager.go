@@ -286,39 +286,77 @@ func (m *Manager) broadcastRebuildLocked() {
 
 // Observe records the latest desired version for a source and schedules an
 // update (or deletion). A newer observation resets retry backoff (D129).
-func (m *Manager) Observe(obs Observation) error {
+func normalizeObservation(obs Observation) (Observation, error) {
 	if obs.Kind != SourceOrg && obs.Kind != SourceRecord {
-		return errors.New("index: invalid observation kind")
+		return Observation{}, errors.New("index: invalid observation kind")
 	}
 	if obs.Kind == SourceOrg {
 		if obs.Path == "" {
-			return errors.New("index: org observation requires path")
+			return Observation{}, errors.New("index: org observation requires path")
 		}
 		obs.Path = filepath.Clean(obs.Path)
 		if !obs.Delete && obs.Version == "" {
-			return errors.New("index: org observation requires version")
+			return Observation{}, errors.New("index: org observation requires version")
 		}
 	} else {
 		if obs.Domain == "" || obs.ID == "" {
-			return errors.New("index: record observation requires domain and id")
+			return Observation{}, errors.New("index: record observation requires domain and id")
 		}
 		if !obs.Delete && obs.Version == "" {
-			return errors.New("index: record observation requires version")
+			return Observation{}, errors.New("index: record observation requires version")
 		}
 	}
 	if obs.Delete && obs.Version == "" {
 		obs.Version = "deleted"
 	}
+	return obs, nil
+}
+
+func (m *Manager) setDesiredLocked(obs Observation) {
 	key := obs.key()
+	m.desired[key] = obs
+	delete(m.retries, key)
+	m.queue[key] = true
+	m.wakeLocked()
+}
+
+func (m *Manager) Observe(obs Observation) error {
+	obs, err := normalizeObservation(obs)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return ErrManagerClosed
 	}
-	m.desired[key] = obs
-	delete(m.retries, key)
-	m.queue[key] = true
-	m.wakeLocked()
+	m.setDesiredLocked(obs)
+	m.mu.Unlock()
+	return nil
+}
+
+// observeIfChanged submits an observation only when the desired token differs
+// from what all live generations have already indexed. Scanners use this to
+// avoid reprocessing unchanged sources on every scan.
+func (m *Manager) observeIfChanged(obs Observation) error {
+	obs, err := normalizeObservation(obs)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return ErrManagerClosed
+	}
+	key := obs.key()
+	token := obs.token()
+	if existing, ok := m.desired[key]; ok && existing.token() == token &&
+		m.active != nil && m.indexed[m.active.id][key] == token &&
+		(m.building == nil || m.indexed[m.building.id][key] == token) {
+		m.mu.Unlock()
+		return nil
+	}
+	m.setDesiredLocked(obs)
 	m.mu.Unlock()
 	return nil
 }
@@ -342,7 +380,7 @@ func (m *Manager) SyncOrgPaths(ctx context.Context, paths []string, complete boo
 			m.mu.Unlock()
 			continue
 		}
-		if err := m.Observe(Observation{Kind: SourceOrg, Path: clean, Version: hashContent(content)}); err != nil {
+		if err := m.observeIfChanged(Observation{Kind: SourceOrg, Path: clean, Version: hashContent(content)}); err != nil {
 			return err
 		}
 	}
@@ -361,7 +399,7 @@ func (m *Manager) SyncOrgPaths(ctx context.Context, paths []string, complete boo
 	}
 	m.mu.Unlock()
 	for _, obs := range deletes {
-		if err := m.Observe(obs); err != nil {
+		if err := m.observeIfChanged(obs); err != nil {
 			return err
 		}
 	}
@@ -391,7 +429,7 @@ func (m *Manager) SyncRawDomain(ctx context.Context, domain string) error {
 	for _, meta := range metas {
 		id := string(meta.ID)
 		seen[id] = true
-		if err := m.Observe(Observation{Kind: SourceRecord, Domain: domain, ID: id, Version: strconv.FormatInt(int64(meta.Version), 10)}); err != nil {
+		if err := m.observeIfChanged(Observation{Kind: SourceRecord, Domain: domain, ID: id, Version: strconv.FormatInt(int64(meta.Version), 10)}); err != nil {
 			return err
 		}
 	}
@@ -404,7 +442,7 @@ func (m *Manager) SyncRawDomain(ctx context.Context, domain string) error {
 	}
 	m.mu.Unlock()
 	for _, obs := range deletes {
-		if err := m.Observe(obs); err != nil {
+		if err := m.observeIfChanged(obs); err != nil {
 			return err
 		}
 	}
@@ -453,16 +491,21 @@ func (m *Manager) Rebuild(ctx context.Context, orgPaths []string, rawDomains []s
 		for _, f := range files {
 			key := (Observation{Kind: SourceOrg, Path: f.RealPath}).key()
 			if _, ok := m.desired[key]; !ok {
-				m.desired[key] = Observation{Kind: SourceOrg, Path: f.RealPath, Version: f.ContentHash}
+				obs := Observation{Kind: SourceOrg, Path: f.RealPath, Version: f.ContentHash}
+				m.desired[key] = obs
+				m.queue[key] = true
 			}
 		}
 		ds, _ := m.active.store.LoadDataset(ctx)
 		for _, rec := range ds.Records {
 			key := (Observation{Kind: SourceRecord, Domain: rec.Domain, ID: rec.ID}).key()
 			if _, ok := m.desired[key]; !ok {
-				m.desired[key] = Observation{Kind: SourceRecord, Domain: rec.Domain, ID: rec.ID, Version: strconv.FormatInt(rec.Version, 10)}
+				obs := Observation{Kind: SourceRecord, Domain: rec.Domain, ID: rec.ID, Version: strconv.FormatInt(rec.Version, 10)}
+				m.desired[key] = obs
+				m.queue[key] = true
 			}
 		}
+		m.wakeLocked()
 	}
 	m.mu.Unlock()
 
