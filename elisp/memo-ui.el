@@ -33,6 +33,7 @@
 (defvar memo-ui-diff-buffer "*Memo Diff*")
 (defvar memo-ui-journals-buffer "*Memo Journals*")
 (defvar memo-ui-record-buffer "*Memo Record*")
+(defvar memo-ui-focus-buffer "*Memo Task Focus*")
 
 (defcustom memo-ui-default-worklog-file nil
   "Default file used when adding worklogs from the tasks view."
@@ -98,6 +99,7 @@
 (define-key memo-ui-tasks-mode-map (kbd "s") #'memo-ui-set-state)
 (define-key memo-ui-tasks-mode-map (kbd "a") #'memo-ui-add-progress)
 (define-key memo-ui-tasks-mode-map (kbd "v") #'memo-ui-task-record)
+(define-key memo-ui-tasks-mode-map (kbd "f") #'memo-ui-task-focus)
 (define-key memo-ui-tasks-mode-map (kbd "d") #'memo-ui-diagnostics)
 (define-key memo-ui-tasks-mode-map (kbd "RET") #'memo-ui-open-entry)
 (define-key memo-ui-tasks-mode-map (kbd "q") #'quit-window)
@@ -321,6 +323,7 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-focus-mode) (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id))
    ((derived-mode-p 'memo-ui-record-mode)
     (let ((a memo-ui--record-args))
       (memo-ui--refresh-record (current-buffer) (plist-get a :realPath) (plist-get a :orgId))))
@@ -1016,6 +1019,191 @@ the buffer after insertion."
          (id (and node (plist-get node :orgId))))
     (unless (and id file) (user-error "No task on this line"))
     (memo-ui-record (plist-get file :realPath) id)))
+
+;;; Task focus view (D51, D11, R-TASK-07)
+
+(define-derived-mode memo-ui-focus-mode special-mode "Memo-Focus"
+  "Major mode for the task focus view.")
+
+(define-key memo-ui-focus-mode-map (kbd "g") #'memo-ui-focus-refresh)
+(define-key memo-ui-focus-mode-map (kbd "c") #'memo-ui-focus-complete)
+(define-key memo-ui-focus-mode-map (kbd "s") #'memo-ui-focus-set-state)
+(define-key memo-ui-focus-mode-map (kbd "a") #'memo-ui-focus-add-progress)
+(define-key memo-ui-focus-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--focus-org-id nil)
+
+(defun memo-ui--find-task-entry (resp org-id)
+  "Find task entry with ORG-ID in tasks response RESP."
+  (cl-find-if (lambda (task)
+                (equal (plist-get (plist-get task :node) :orgId) org-id))
+              (append (plist-get resp :tasks) nil)))
+
+(defun memo-ui--insert-subtasks (resp parent-id depth)
+  "Insert direct/descendant tasks of PARENT-ID from RESP at DEPTH."
+  (dolist (task (append (plist-get resp :tasks) nil))
+    (let* ((parent (plist-get task :parentTask))
+           (parent-id-value (and parent (plist-get parent :orgId)))
+           (node (plist-get task :node)))
+      (when (equal parent-id-value parent-id)
+        (insert (format "%s- %s %s (%s)\n"
+                        (make-string (* 2 depth) ?\s)
+                        (or (plist-get node :todoKeyword) "")
+                        (or (plist-get node :title) "")
+                        (or (plist-get node :orgId) "")))
+        (memo-ui--insert-subtasks resp (plist-get node :orgId) (1+ depth))))))
+
+(defun memo-ui--render-task-focus (task resp record timeline &optional buffer)
+  "Render task focus data for TASK using RESP, RECORD and TIMELINE into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-focus-buffer)))
+         (node (plist-get task :node))
+         (file (plist-get task :file))
+         (project (plist-get task :project))
+         (org-id (plist-get node :orgId)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-focus-mode)
+        (memo-ui-focus-mode))
+      (setq memo-ui--focus-org-id org-id)
+      (setq header-line-format
+            (format "focus | %s | %s"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (or (plist-get node :title) "")))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "%s [%s]%s%s\n"
+                        (or (plist-get node :title) "")
+                        (or (plist-get node :todoKeyword) "")
+                        (let ((p (plist-get node :priority)))
+                          (if (and p (not (string-empty-p p)))
+                              (format " [#%s]" p) ""))
+                        (let ((tags (mapconcat #'identity (append (plist-get node :tags) nil) ":")))
+                          (if (string-empty-p tags) "" (format " :%s:" tags)))))
+        (insert (format "ID: %s  File: %s\n" (or org-id "") (or (plist-get file :realPath) "")))
+        (when project
+          (insert (format "Project: %s (%s)\n"
+                          (or (plist-get project :title) "")
+                          (or (plist-get project :orgId) ""))))
+        (insert "\n--- Record ---\n")
+        (if record
+            (dolist (frag (append (plist-get record :record) nil))
+              (insert (or (plist-get frag :text) ""))
+              (unless (bolp) (insert "\n")))
+          (insert "(record unavailable)\n"))
+        (insert "\n--- Subtasks ---\n")
+        (let ((start (point)))
+          (memo-ui--insert-subtasks resp org-id 0)
+          (when (= start (point))
+            (insert "(none)\n")))
+        (insert "\n--- Timeline ---\n")
+        (let ((entries (if timeline (append (plist-get timeline :entries) nil) nil)))
+          (if (null entries)
+              (insert "(no entries)\n")
+            (dolist (entry entries)
+              (pcase-let* ((`(,line ,tf ,title) (memo-ui--timeline-line entry))
+                           (start (point)))
+                (insert line "\n")
+                (put-text-property start (point) 'memo-ui-file tf)
+                (put-text-property start (point) 'memo-ui-title title)))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-task-focus (&optional buffer org-id)
+  "Refresh task focus view in BUFFER for ORG-ID. Returns parsed data plist."
+  (let* ((buf (or buffer (current-buffer)))
+         (id (or org-id (with-current-buffer buf memo-ui--focus-org-id))))
+    (let* ((resp (memo-rpc-tasks))
+           (task (memo-ui--find-task-entry resp id)))
+      (unless task (user-error "Task %s not found" id))
+      (let* ((file (plist-get task :file))
+             (real (plist-get file :realPath))
+             (record (condition-case nil (memo-rpc-record real id) (error nil)))
+             (timeline (condition-case nil
+                           (memo-rpc-timeline (list :taskOrgId id))
+                         (error nil))))
+        (memo-ui--render-task-focus task resp record timeline buf)
+        (list :task task :tasks resp :record record :timeline timeline)))))
+
+(defun memo-ui-focus-refresh ()
+  "Refresh the current task focus buffer."
+  (interactive)
+  (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id))
+
+(defun memo-ui-task-focus (&optional org-id)
+  "Open the task focus view for ORG-ID or the task at point."
+  (interactive
+   (list (or (and (derived-mode-p 'memo-ui-tasks-mode)
+                  (plist-get (plist-get (memo-ui--task-at-point) :node) :orgId))
+             (read-string "Task Org ID: "))))
+  (when (and (or (null org-id) (string-empty-p org-id))
+             (derived-mode-p 'memo-ui-tasks-mode))
+    (setq org-id (plist-get (plist-get (memo-ui--task-at-point) :node) :orgId)))
+  (unless (and org-id (not (string-empty-p org-id)))
+    (user-error "Task Org ID is required"))
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-focus-buffer)))
+    (with-current-buffer buf
+      (setq memo-ui--focus-org-id org-id)
+      (unless (derived-mode-p 'memo-ui-focus-mode)
+        (memo-ui-focus-mode)))
+    (memo-ui--refresh-task-focus buf org-id)
+    (pop-to-buffer buf)))
+
+(defun memo-ui--focus-task-and-file ()
+  "Return (TASK . FILE) for the current focus task."
+  (let* ((id memo-ui--focus-org-id)
+         (resp (memo-rpc-tasks))
+         (task (memo-ui--find-task-entry resp id)))
+    (unless task (user-error "Task %s not found" id))
+    (cons task (plist-get task :file))))
+
+(defun memo-ui--focus-bind (operation &optional params)
+  "Build a Saved bind for OPERATION in the current focus task."
+  (pcase-let* ((`(,task . ,file) (memo-ui--focus-task-and-file))
+               (node (plist-get task :node))
+               (id (plist-get node :orgId))
+               (state (plist-get node :todoKeyword)))
+    (append
+     (list :operation operation
+           :target (list :kind "node" :orgId id)
+           :realPath (plist-get file :realPath)
+           :accessPath (plist-get file :accessPath)
+           :readMode "saved"
+           :savedHash (plist-get file :contentHash)
+           :preconditions (list :expectedState state))
+     (when params (list :params params)))))
+
+(defun memo-ui-focus-complete ()
+  "Complete the focused task from the focus view."
+  (interactive)
+  (let* ((task (plist-get (memo-ui--focus-task-and-file) 0))
+         (node (plist-get task :node))
+         (state (plist-get node :todoKeyword)))
+    (unless (equal (downcase (string-trim (or (plist-get node :kind) ""))) "task")
+      (user-error "Not a formal task"))
+    (unless (equal state "DONE")
+      (let ((res (memo-ui--send-bind (memo-ui--focus-bind "task.complete"))))
+        (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id)
+        res))))
+
+(defun memo-ui-focus-set-state (state)
+  "Set focused task STATE from the focus view."
+  (interactive (list (completing-read "New state: "
+                                      '("TODO" "DOING" "WAITING" "DONE" "CANCELLED")
+                                      nil t)))
+  (let ((res (memo-ui--send-bind (memo-ui--focus-bind "task.set-state" (list :state state)))))
+    (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id)
+    res))
+
+(defun memo-ui-focus-add-progress (title &optional body)
+  "Add a worklog for the focused task."
+  (interactive (list (read-string "Title: ")
+                     (read-string "Body (optional): ")))
+  (pcase-let* ((`(,task . ,file) (memo-ui--focus-task-and-file))
+               (id (plist-get (plist-get task :node) :orgId))
+               (log-file (read-file-name "Worklog file: " nil nil t
+                                         (or memo-ui-default-worklog-file
+                                             (plist-get file :realPath)))))
+    (memo-ui-add-progress-for-task id log-file title body)))
 
 ;;; Timeline view
 

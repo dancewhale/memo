@@ -346,6 +346,22 @@
     (check (string-match-p "conflict-1" (buffer-string)) "diagnostic org id shown")
     (check (string-match-p "diagnostics: 1" header-line-format) "diagnostics header count"))
 
+  ;; Task focus view aggregates record, subtasks and timeline.
+  (memo-ui--refresh-tasks memo-ui-tasks-buffer)
+  (with-current-buffer memo-ui-tasks-buffer
+    (goto-char (point-min))
+    (search-forward "搜索服务")
+    (memo-ui-task-focus))
+  (with-current-buffer memo-ui-focus-buffer
+    (check (derived-mode-p 'memo-ui-focus-mode) "focus mode")
+    (check (string-match-p "搜索服务" (buffer-string)) "focus title")
+    (check (string-match-p "--- Record ---" (buffer-string)) "focus record section")
+    (check (string-match-p "正文" (buffer-string)) "focus record body")
+    (check (string-match-p "--- Subtasks ---" (buffer-string)) "focus subtasks section")
+    (check (string-match-p "--- Timeline ---" (buffer-string)) "focus timeline section")
+    (check (string-match-p "实验日志" (buffer-string)) "focus timeline worklog")
+    (check (string-match-p "focus |" header-line-format) "focus header"))
+
   ;; Record content view shows Record fragments.
   (memo-ui-record org-file "log-1")
   (with-current-buffer memo-ui-record-buffer
