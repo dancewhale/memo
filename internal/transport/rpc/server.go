@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"memo/internal/document"
 	"memo/internal/jsonrpc"
 )
 
@@ -23,6 +24,8 @@ const (
 // Options configures the RPC server.
 type Options struct {
 	MaxMessageBytes int64
+	// Document receives reported open-file protection (D107).
+	Document *document.Service
 }
 
 // MethodFunc handles a registered request method. It is used by tests and by
@@ -32,6 +35,7 @@ type MethodFunc func(ctx context.Context, conn *jsonrpc.Conn, params json.RawMes
 // Server accepts Memo RPC connections over a Unix socket listener.
 type Server struct {
 	maxMessageBytes int64
+	docs            *document.Service
 
 	mu      sync.Mutex
 	conns   map[uint64]*jsonrpc.Conn
@@ -48,6 +52,7 @@ func NewServer(opts Options) *Server {
 	}
 	return &Server{
 		maxMessageBytes: maxSize,
+		docs:            opts.Document,
 		conns:           make(map[uint64]*jsonrpc.Conn),
 		methods:         make(map[string]MethodFunc),
 	}
@@ -90,7 +95,7 @@ func (s *Server) serveConn(rwc net.Conn) {
 	id := s.nextID
 	s.mu.Unlock()
 
-	h := &connHandler{srv: s}
+	h := &connHandler{srv: s, sourceID: fmt.Sprintf("rpc:%d", id)}
 	conn := jsonrpc.Serve(id, context.Background(), rwc, h, jsonrpc.Options{MaxMessageBytes: s.maxMessageBytes})
 	h.conn = conn
 
@@ -105,6 +110,9 @@ func (s *Server) serveConn(rwc net.Conn) {
 
 	go func() {
 		<-conn.Done()
+		if s.docs != nil {
+			s.docs.ClearOpenFiles(h.sourceID)
+		}
 		s.mu.Lock()
 		delete(s.conns, id)
 		s.mu.Unlock()
@@ -133,8 +141,9 @@ func (s *Server) Close() error {
 }
 
 type connHandler struct {
-	srv  *Server
-	conn *jsonrpc.Conn
+	srv      *Server
+	conn     *jsonrpc.Conn
+	sourceID string
 
 	mu          sync.Mutex
 	initialized bool
@@ -213,6 +222,9 @@ func (h *connHandler) reportOpenFiles(params json.RawMessage) (interface{}, erro
 		h.ready = true
 	}
 	h.mu.Unlock()
+	if h.srv.docs != nil {
+		h.srv.docs.ReportOpenFiles(h.sourceID, files)
+	}
 	return struct{}{}, nil
 }
 

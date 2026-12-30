@@ -27,6 +27,8 @@ type Service struct {
 
 	cacheMu sync.Mutex
 	cache   map[string]*originalCache
+
+	reportedOpen map[string]map[string]bool // source -> real paths
 }
 
 type originalCache struct {
@@ -52,11 +54,12 @@ type session struct {
 // NewService creates an empty document service.
 func NewService() *Service {
 	return &Service{
-		sessions: make(map[SessionToken]*session),
-		byKey:    make(map[SessionKey]SessionToken),
-		subs:     make(map[chan SavedEvent]struct{}),
-		tokenGen: randomToken,
-		cache:    make(map[string]*originalCache),
+		sessions:     make(map[SessionToken]*session),
+		byKey:        make(map[SessionKey]SessionToken),
+		subs:         make(map[chan SavedEvent]struct{}),
+		tokenGen:     randomToken,
+		cache:        make(map[string]*originalCache),
+		reportedOpen: make(map[string]map[string]bool),
 	}
 }
 
@@ -510,4 +513,47 @@ func (s *Service) cacheGet(realPath, hash string) ([]byte, bool) {
 	cp := make([]byte, len(content))
 	copy(cp, content)
 	return cp, true
+}
+
+// ReportOpenFiles records the base-buffer file paths reported by an RPC
+// client connection (D107, D112–D115). Paths are resolved to real paths when
+// possible and treated as protected from independent disk writes until the
+// source reports again or disconnects.
+func (s *Service) ReportOpenFiles(source string, paths []string) {
+	protected := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		if rp, err := resolveFSPath(p); err == nil {
+			protected[rp] = true
+		} else {
+			protected[filepath.Clean(p)] = true
+		}
+	}
+	s.mu.Lock()
+	s.reportedOpen[source] = protected
+	s.mu.Unlock()
+}
+
+// ClearOpenFiles removes a client's reported open-file protection (D107).
+func (s *Service) ClearOpenFiles(source string) {
+	s.mu.Lock()
+	delete(s.reportedOpen, source)
+	s.mu.Unlock()
+}
+
+// ReportedOpen reports whether any RPC client currently protects realPath.
+func (s *Service) ReportedOpen(realPath string) bool {
+	rp, err := resolveFSPath(realPath)
+	if err == nil {
+		realPath = rp
+	} else {
+		realPath = filepath.Clean(realPath)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, set := range s.reportedOpen {
+		if set[realPath] {
+			return true
+		}
+	}
+	return false
 }

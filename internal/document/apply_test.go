@@ -283,3 +283,49 @@ func TestOriginalContentSources(t *testing.T) {
 	}
 	_ = tok
 }
+
+func TestReportedOpenFilesProtection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "open.org")
+	content := []byte("* TODO 任务\n")
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseHash := contentHash(content)
+	svc := NewService()
+	svc.ReportOpenFiles("rpc:1", []string{path})
+	if !svc.ReportedOpen(path) {
+		t.Fatal("reported open file not protected")
+	}
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, baseHash, []Edit{}); !errors.Is(err, ErrOpenDocument) {
+		t.Fatalf("reported open write err = %v", err)
+	}
+	// Other client still protecting keeps file protected after one clears.
+	svc.ReportOpenFiles("rpc:2", []string{path})
+	svc.ClearOpenFiles("rpc:1")
+	if !svc.ReportedOpen(path) {
+		t.Fatal("second client protection lost")
+	}
+	// Symlink report resolves to the real target.
+	link := filepath.Join(dir, "link.org")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	svc.ClearOpenFiles("rpc:2")
+	svc.ReportOpenFiles("rpc:3", []string{link})
+	if !svc.ReportedOpen(path) {
+		t.Fatal("symlink report did not protect real path")
+	}
+	// New report replaces previous list for that connection.
+	svc.ReportOpenFiles("rpc:3", []string{filepath.Join(dir, "other.org")})
+	if svc.ReportedOpen(path) {
+		t.Fatal("old report not replaced")
+	}
+	svc.ClearOpenFiles("rpc:3")
+	if svc.ReportedOpen(path) {
+		t.Fatal("protection not cleared")
+	}
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, baseHash, nil); err != nil {
+		t.Fatalf("write after clear err = %v", err)
+	}
+}

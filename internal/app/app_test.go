@@ -658,3 +658,23 @@ func TestVersionDiffRules(t *testing.T) {
 		t.Fatalf("original unavailable = %+v", d)
 	}
 }
+
+func TestSingleSavedRejectedWhenFileReportedOpen(t *testing.T) {
+	dir := t.TempDir()
+	content := "* TODO [#A] 任务\n:PROPERTIES:\n:ID: task-1\n:KIND: task\n:END:\n正文\n"
+	path, h := writeFile(t, dir, "work.org", content)
+	docs := document.NewService()
+	docs.ReportOpenFiles("rpc:1", []string{path})
+	a := newTestApp(docs, &fakeEditor{}, 0)
+	res := a.Modify(context.Background(), completeBind(path, h, "task-1"))
+	if res.Category != app.CategoryRejected || res.Reason != app.ReasonOpenStateUnknown {
+		t.Fatalf("reported open write = %+v", res)
+	}
+	if got := readFileT(t, path); got != content {
+		t.Fatalf("file modified while reported open: %q", got)
+	}
+	docs.ClearOpenFiles("rpc:1")
+	if r := a.Modify(context.Background(), completeBind(path, h, "task-1")); r.Category != app.CategoryApplied {
+		t.Fatalf("write after clear = %+v", r)
+	}
+}

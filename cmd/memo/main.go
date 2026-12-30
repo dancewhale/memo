@@ -67,7 +67,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 	}
 
 	docs := document.NewService()
-	rpcSrv := rpc.NewServer(rpc.Options{MaxMessageBytes: cfg.MaxMessageBytes})
+	rpcSrv := rpc.NewServer(rpc.Options{MaxMessageBytes: cfg.MaxMessageBytes, Document: docs})
 	lspSrv := lsp.NewServer(lsp.Options{MaxMessageBytes: cfg.MaxMessageBytes, Document: docs})
 	docs.SetEditorClient(lspSrv)
 

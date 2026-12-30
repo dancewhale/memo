@@ -51,11 +51,18 @@ func (s *Service) ApplyUnopened(ctx context.Context, accessPath, realPath, baseH
 			openTokens++
 		}
 	}
+	reported := false
+	for _, set := range s.reportedOpen {
+		if set[realPath] {
+			reported = true
+			break
+		}
+	}
 	s.mu.Unlock()
 	if openTokens > 1 {
 		return ApplyUnopenedResult{}, ErrMultiSessionAmbiguous
 	}
-	if openTokens == 1 {
+	if openTokens == 1 || reported {
 		return ApplyUnopenedResult{}, ErrOpenDocument
 	}
 

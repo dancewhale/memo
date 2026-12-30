@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"memo/internal/document"
 	"memo/internal/jsonrpc"
 	"memo/internal/transport/rpc"
 	"net"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -268,5 +270,34 @@ func TestCancelInFlightAndIsolation(t *testing.T) {
 	resp = c1b.readID("9")
 	if resp.Error == nil || resp.Error.Code != jsonrpc.CodeMethodNotFound {
 		t.Fatalf("expected method not found, got %+v", resp)
+	}
+}
+
+func TestReportOpenFilesUpdatesDocumentProtection(t *testing.T) {
+	docs := document.NewService()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "work.org")
+	if err := os.WriteFile(path, []byte("* TODO 任务\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, sock := startServer(t, rpc.Options{Document: docs}, nil)
+	c := dial(t, sock)
+	c.send(1, "memo/reportOpenFiles", map[string]interface{}{
+		"files": []map[string]string{{"path": path}},
+	})
+	resp := c.readID("1")
+	if resp.Error != nil {
+		t.Fatalf("report error: %+v", resp.Error)
+	}
+	if !docs.ReportedOpen(path) {
+		t.Fatal("document service did not receive reported open files")
+	}
+	c.conn.Close()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && docs.ReportedOpen(path) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if docs.ReportedOpen(path) {
+		t.Fatal("reported open files not cleared on disconnect")
 	}
 }
