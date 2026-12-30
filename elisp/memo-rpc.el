@@ -33,6 +33,8 @@
 
 (defvar memo-rpc-socket-override nil
   "Optional explicit Memo RPC socket path for tests.")
+(defvar memo-rpc-lsp-socket-override nil
+  "Optional explicit Memo LSP socket path for tests.")
 
 (defvar memo-rpc-ready-hook nil
   "Hook run after handshake and open-file report succeed.")
@@ -54,6 +56,15 @@
         (when (and runtime (not (string-empty-p runtime)))
           (expand-file-name "memo/memo.sock" runtime)))
       (user-error "Memo RPC socket path unavailable: set MEMO_RPC_SOCKET or XDG_RUNTIME_DIR")))
+
+(defun memo-rpc-lsp-socket-path ()
+  "Resolve the Memo LSP socket path using D123 rules."
+  (or memo-rpc-lsp-socket-override
+      (getenv "MEMO_LSP_SOCKET")
+      (let ((runtime (getenv "XDG_RUNTIME_DIR")))
+        (when (and runtime (not (string-empty-p runtime)))
+          (expand-file-name "memo/lsp.sock" runtime)))
+      (user-error "Memo LSP socket path unavailable: set MEMO_LSP_SOCKET or XDG_RUNTIME_DIR")))
 
 (defun memo-rpc-state ()
   "Return current connection state symbol."
