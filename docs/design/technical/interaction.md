@@ -255,6 +255,13 @@ Saved 列表来自 work.org V10，未返回正文。操作需要比较正文，�
 - `relation.add` 校验已注册关系与参数，重复关联返回 `duplicate` 并跳过；成功后按正文换行规则追加关系链接，原有正文与子标题不变；比较范围仅为标题/类型。
 - 未知操作、缺失参数或前提按 `precondition-mismatch` 拒绝且不写入；新增操作沿用 D128 三阶段契约与 D130 结果模型。
 
+## 任务扩展操作与扩展查询验收（D132、D133，原型已实现）
+
+- `task.set-state`、`task.convert-project`、`node.promote` 按 D132 校验 `expectedState`、`KIND`/候选状态、任务祖先/项目后代与已有 ID，错误场景返回 `already-done` 或 `precondition-mismatch` 且不写原文；成功时保留源码其余部分，`task.convert-project` 移除 `NEXT`。
+- `memo/query/relations` 仅返回已注册 `memo-*` 且 `id:` 来源的关系并标记目标 `ok`/`missing`/`ambiguous`；`memo/query/search` 匹配标题/正文/属性/标签/链接并返回命中字段与片段；`memo/query/journals` 按日期/区间/标签过滤；`memo/query/nodes` 按必填 `kind` 过滤；`memo/query/record` 返回 Record 片段与排除记录；均附带覆盖状态。
+- `memo/session/list|load|conclude` 可读取原始会话条目/材料引用并保存带预期版本的人工结论，版本冲突返回 `saved: false`。
+- 无效参数返回 `-32602`，业务结果通过正常 JSON-RPC `result` 返回，结果不包含展示文案。
+
 ## 断线后按文档限制写入验收（D106，待验证）
 
 - work.org 有未保存草稿，LSP 异常断开，Memo RPC 保持连接。Saved 查询仍按已保存内容返回。尝试修改 work.org 时报告打开状态未知，磁盘原文与草稿均保持不变。另一份确认未打开的独立文件仍可校验后写入。

@@ -216,15 +216,15 @@ LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D
 
 - `task.complete`：无参数；必要前提 `preconditions.expectedState` 必填并等于当前任务 TODO 状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅将 TODO 关键字替换为 `DONE`。
 - `relation.add`：参数 `relation`（`memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for`）、`targetOrgId`、可选 `description`（不含方括号）；同关系同来源同目标已存在时 `duplicate`；比较 `title`、`kind`；在直接正文末尾追加关系链接并补齐换行。
-- `task.set-state`（原型，字段待正式确认）：参数 `state` 为 `TODO`/`DOING`/`WAITING`/`DONE`/`CANCELLED`；必要前提 `preconditions.expectedState` 必填且匹配当前状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅替换 TODO 关键字，目标状态与当前相同返回 `already-done`。
-- `node.promote`（原型，字段待正式确认）：参数 `kind`（`task`/`project`）；必要前提 `preconditions.expectedState` 必填且匹配当前状态，候选具有已有 Org ID 且 `KIND` 为空；比较 `title`、`kind`、`todoKeyword`；在属性抽屉写入或补充 `KIND`（无 ID 候选的补写待 ID 格式确认）。
-- `memo/session/list` / `memo/session/load` / `memo/session/conclude`（原型，字段待 A1 确认）：列出原始会话记录、读取 JSONL 条目与人工结论、保存带预期版本的人工结论（版本冲突返回 `saved: false, reason: version-conflict`）。
-- `memo/query/nodes`（原型，字段待正式确认）：参数 `kind` 必填，可选 `tag`、`limit`（默认 100）；返回 `{kind, items:[{node, file}], coverage}`。
-- `memo/query/record`（原型，字段待正式确认）：参数 `realPath`、`orgId`；按 Saved 文件解析并返回节点 Direct/Record/Subtree 字节范围、Record 文本片段与排除的独立记录列表（D56–D58、D67）。
-- `memo/query/journals`（原型，字段待正式确认）：可选参数 `date`、`from`、`to`、`tag`；返回 `{items, coverage}`，条目为 `KIND: journal` 节点及其文件与候选 `CREATED` 归类日期，按日期/时间排序。
-- `memo/query/search`（原型，字段待正式确认）：参数 `query` 必填，可选 `kind`、`tag`、`limit`（默认 50）；返回 `{items, coverage}`，按标题/直接正文/属性/标签/链接做大小写不敏感子串匹配并返回命中字段与正文片段；正文取自 Saved 文件字节（不搜索未保存编辑），中文分词索引与性能仍按 T3 待验证。
-- `memo/query/relations`（原型，字段待正式确认）：参数 `orgId` 必填，可选 `relation` 与 `direction`（`incoming`/`outgoing`/`both`，默认 `both`）；返回 `{items, coverage}`，条目含方向、已注册 `memo-*` 关系类型、来源节点位置、目标 Org ID、解析到的目标节点与 `ok`/`missing`/`ambiguous` 状态。普通 `id:` 链接与未注册 `memo-` 类型不计入（D61–D63）。
-- `task.convert-project`（原型，字段待正式确认）：无参数；必要前提 `preconditions.expectedState` 必填且匹配当前任务状态，`KIND` 为 `task`，无正式任务祖先（D53）且无项目后代；比较 `title`、`kind`、`todoKeyword`；原地将 `KIND` 改为 `project`、TODO 状态改为 `PROJ` 并移除 `NEXT` 属性，`AVAILABLE_FROM` 清理方式仍待开放问题确认。
+- `task.set-state`（D132）：参数 `state` 为 `TODO`/`DOING`/`WAITING`/`DONE`/`CANCELLED`；必要前提 `preconditions.expectedState` 必填且匹配当前状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅替换 TODO 关键字，目标状态与当前相同返回 `already-done`。
+- `node.promote`（D132）：参数 `kind`（`task`/`project`）；必要前提 `preconditions.expectedState` 必填且匹配当前状态，候选具有已有 Org ID 且 `KIND` 为空；比较 `title`、`kind`、`todoKeyword`；在属性抽屉写入或补充 `KIND`（无 ID 候选的补写待 ID 格式确认）。
+- `memo/session/list` / `memo/session/load` / `memo/session/conclude`（D133，字段待 A1 确认）：列出原始会话记录、读取 JSONL 条目与人工结论、保存带预期版本的人工结论（版本冲突返回 `saved: false, reason: version-conflict`）。
+- `memo/query/nodes`（D133）：参数 `kind` 必填，可选 `tag`、`limit`（默认 100）；返回 `{kind, items:[{node, file}], coverage}`。
+- `memo/query/record`（D133）：参数 `realPath`、`orgId`；按 Saved 文件解析并返回节点 Direct/Record/Subtree 字节范围、Record 文本片段与排除的独立记录列表（D56–D58、D67）。
+- `memo/query/journals`（D133）：可选参数 `date`、`from`、`to`、`tag`；返回 `{items, coverage}`，条目为 `KIND: journal` 节点及其文件与候选 `CREATED` 归类日期，按日期/时间排序。
+- `memo/query/search`（D133）：参数 `query` 必填，可选 `kind`、`tag`、`limit`（默认 50）；返回 `{items, coverage}`，按标题/直接正文/属性/标签/链接做大小写不敏感子串匹配并返回命中字段与正文片段；正文取自 Saved 文件字节（不搜索未保存编辑），中文分词索引与性能仍按 T3 待验证。
+- `memo/query/relations`（D133）：参数 `orgId` 必填，可选 `relation` 与 `direction`（`incoming`/`outgoing`/`both`，默认 `both`）；返回 `{items, coverage}`，条目含方向、已注册 `memo-*` 关系类型、来源节点位置、目标 Org ID、解析到的目标节点与 `ok`/`missing`/`ambiguous` 状态。普通 `id:` 链接与未注册 `memo-` 类型不计入（D61–D63）。
+- `task.convert-project`（D132）：无参数；必要前提 `preconditions.expectedState` 必填且匹配当前任务状态，`KIND` 为 `task`，无正式任务祖先（D53）且无项目后代；比较 `title`、`kind`、`todoKeyword`；原地将 `KIND` 改为 `project`、TODO 状态改为 `PROJ` 并移除 `NEXT` 属性，`AVAILABLE_FROM` 清理方式仍待开放问题确认。
 
 验收见 [业务 RPC 与首批操作字段验收（D130、D131）](interaction.md#业务-rpc-与首批操作字段验收d130d131原型已实现)。
 

@@ -1,6 +1,6 @@
 # 决策登记表
 
-本文是所有已确认决策的唯一规范来源。D01–D131 保留原编号，按主题归类，不按提出时间排列。需求、架构、工作流和技术文档只引用 D 编号，不重复定义决策内容。
+本文是所有已确认决策的唯一规范来源。D01–D133 保留原编号，按主题归类，不按提出时间排列。需求、架构、工作流和技术文档只引用 D 编号，不重复定义决策内容。
 
 **状态说明**
 
@@ -469,6 +469,29 @@
 - **扩展规则**：其他操作按同一三阶段契约与 D130 结果模型逐个补充；具体前提、参数、比较字段与编辑语义在新增决策中定义，不在通用框架中预设。首批操作不自动补写或更改 Org ID。
 - **理由**：固定首批高频操作的最小字段与前提，使 D88 的“缺失前提拒绝”、D90 的操作级比较、D128 的源码保留编辑和 D130 的 RPC 结果可以端到端验证，同时为后续操作保留相同扩展方式。
 - **相关**：D42–D46、D62–D66、D88、D90、D92–D96、D128、D130。
+
+<a id="d132"></a>
+### D132 · 任务扩展操作字段与前提
+
+- **状态**：生效 · **确认日期**：2026-12-30
+- **`task.set-state`**：参数 `state` 必填，取值 `TODO`、`DOING`、`WAITING`、`DONE`、`CANCELLED`；`PROJ` 由 `task.convert-project` 处理。必要前提 `preconditions.expectedState` 必填并等于当前任务 TODO 状态，目标 `KIND` 必须为 `task`；当前状态与目标相同返回 `already-done`，状态非法、缺失前提或前提不符返回 `precondition-mismatch`。比较范围为 `title`、`kind`、`todoKeyword`；修改仅替换标题中的 TODO 关键字，保留优先级、标签、规划行、属性、正文与子树结构。
+- **`task.convert-project`**：无参数；必要前提 `preconditions.expectedState` 必填并匹配当前状态，`KIND` 必须为 `task`（已为 `project` 返回 `already-done`，其他类型拒绝）。存在正式任务祖先（D53）或正式项目后代时拒绝并保留原文。比较范围为 `title`、`kind`、`todoKeyword`；修改将 TODO 状态替换为 `PROJ`、将 `KIND` 属性改为 `project` 并移除 `NEXT` 属性行，保留原 Org ID、优先级、规划、历史与正文；`AVAILABLE_FROM` 等不再适用属性的清理方式仍待开放问题确认，本操作暂不删除。
+- **`node.promote`**：参数 `kind` 必填，取值 `task` 或 `project`；必要前提 `preconditions.expectedState` 必填并匹配当前 Org 状态；目标候选 `KIND` 必须为空且必须已有稳定 Org ID（当前目标绑定基于 Org ID，缺少 ID 的候选补写与 ID 生成格式仍待 D44、D46 开放问题确认）。已有相同 `KIND` 返回 `already-done`，已有其他 `KIND` 或候选状态与 `kind` 不符返回 `precondition-mismatch`。比较范围为 `title`、`kind`、`todoKeyword`；修改在已有空 `KIND` 属性行替换值、在已有属性抽屉追加 `:KIND:`，或（兼容无属性抽屉情况）在标题/规划行后插入属性抽屉，不修改原 Org ID 与其他属性。
+- **公共约束**：三个操作沿用 D128 的只读 `Check`/`Compare`/`Plan`、D131 的必要前提与源码保留编辑规则；新操作按同一契约逐个补充，缺失前提一律拒绝且不写入。
+- **相关**：D42、D46、D50、D53–D55、D88、D90、D128、D131、D133。
+
+<a id="d133"></a>
+### D133 · 首批扩展查询与内容接口
+
+- **状态**：生效 · **确认日期**：2026-12-30
+- **关系查询 `memo/query/relations`**：`orgId` 必填，可选 `relation` 与 `direction`（`incoming`、`outgoing`、`both`，默认 `both`）；返回 `{items, coverage}`。仅统计已注册的 `memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for` 且目标来源为 `id:` 的链接，普通 `id:` 引用与未注册 `memo-` 类型不计入；条目包含方向、关系类型、来源节点位置、目标 Org ID、解析到的目标节点以及 `ok`/`missing`/`ambiguous` 状态、原始链接与字节范围。
+- **搜索 `memo/query/search`**：`query` 必填，可选 `kind`、`tag`、`limit`（默认 50）；返回 `{items, coverage}`。按大小写不敏感子串匹配标题、直接正文、属性、标签与链接，返回命中节点、命中字段与 UTF-8 安全片段；正文取自 Saved 文件字节，不搜索未保存编辑。中文分词索引、相关性排序与性能仍按 T3 待验证。
+- **日记查询 `memo/query/journals`**：可选 `date`、`from`、`to`、`tag`；返回 `KIND: journal` 节点、文件与归类日期（当前使用候选 `CREATED` 属性，日期字段名与时区仍待开放问题确认），按日期/时间与文件/节点稳定排序。
+- **内容接口 `memo/query/record`**：`realPath` 与 `orgId` 必填，按 Saved 文件解析节点并返回 Direct/Record/Subtree 字节范围、Record 文本片段与排除的独立记录列表（D56–D58、D67）；节点不存在或 Org ID 重复时报错。
+- **节点列表 `memo/query/nodes`**：`kind` 必填，可选 `tag`、`limit`（默认 100），返回 `{kind, items: [{node, file}], coverage}`。
+- **会话读取与结论**：`memo/session/list`、`memo/session/load`、`memo/session/conclude` 作为 D76/D129 候选存储的读取与人工结论写入接口：结论使用预期版本，版本冲突返回正常结果 `{saved: false, reason: "version-conflict"}`；具体消息与元数据字段仍待 A1 确认。
+- **公共约定**：以上查询沿用 D130 的正常 `result` 返回与覆盖状态字段；参数结构错误使用 `-32602`。
+- **相关**：D40、D56–D60、D62–D67、D76、D85、D95、D126、D129、D130、D132。
 
 ## 3. 信息模型、身份与内容范围
 
