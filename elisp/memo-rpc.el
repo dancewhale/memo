@@ -278,6 +278,21 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
   (memo-rpc-request 'memo/query/coverage
                     (when scope (list :scope (vconcat scope)))))
 
+(defun memo-rpc-session-list ()
+  "List stored AI sessions (prototype)."
+  (memo-rpc-request 'memo/session/list nil))
+
+(defun memo-rpc-session-load (session-id)
+  "Load entries and conclusion for SESSION-ID."
+  (memo-rpc-request 'memo/session/load (list :sessionId session-id)))
+
+(defun memo-rpc-session-conclude (session-id text &optional expected-version)
+  "Save TEXT as the human conclusion for SESSION-ID."
+  (let ((params (list :sessionId session-id :text text)))
+    (when (and expected-version (> expected-version 0))
+      (setq params (plist-put params :expectedVersion expected-version)))
+    (memo-rpc-request 'memo/session/conclude params)))
+
 (defun memo-rpc-nodes (kind &optional tag limit)
   "List Saved nodes of KIND with optional TAG/LIMIT (prototype)."
   (let ((params (list :kind kind)))

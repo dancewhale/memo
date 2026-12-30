@@ -27,6 +27,7 @@ import (
 	"memo/internal/model"
 	"memo/internal/org"
 	"memo/internal/storage/raw"
+	"memo/internal/storage/session"
 	"memo/internal/transport/rpc"
 )
 
@@ -81,6 +82,9 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/query/journals", s.handleJournals)
 	r.Register("memo/query/record", s.handleRecord)
 	r.Register("memo/query/nodes", s.handleNodes)
+	r.Register("memo/session/list", s.handleSessionList)
+	r.Register("memo/session/load", s.handleSessionLoad)
+	r.Register("memo/session/conclude", s.handleSessionConclude)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -452,6 +456,104 @@ func (s *Server) handleNodes(ctx context.Context, conn *jsonrpc.Conn, params jso
 		}
 	}
 	return NodesResponse{Kind: kind, Items: items, Coverage: cov}, nil
+}
+
+// SessionListResponse lists stored AI sessions (D76, D129 prototype).
+type SessionListResponse struct {
+	Sessions []SessionSummary `json:"sessions"`
+}
+
+type SessionSummary struct {
+	SessionID string      `json:"sessionId"`
+	Version   raw.Version `json:"version"`
+}
+
+func (s *Server) handleSessionList(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	if s.raw == nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "raw store not configured", nil)
+	}
+	metas, err := s.raw.Enumerate(session.DomainSessions)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	items := make([]SessionSummary, 0, len(metas))
+	for _, m := range metas {
+		items = append(items, SessionSummary{SessionID: string(m.ID), Version: m.Version})
+	}
+	return SessionListResponse{Sessions: items}, nil
+}
+
+// SessionLoadResponse returns session entries and the separate conclusion.
+type SessionLoadResponse struct {
+	SessionID         string          `json:"sessionId"`
+	Version           raw.Version     `json:"version"`
+	Entries           []session.Entry `json:"entries"`
+	Conclusion        string          `json:"conclusion,omitempty"`
+	ConclusionVersion raw.Version     `json:"conclusionVersion,omitempty"`
+}
+
+func (s *Server) handleSessionLoad(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	if p.SessionID == "" {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "sessionId is required", nil)
+	}
+	if s.raw == nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "raw store not configured", nil)
+	}
+	store := session.NewStore(s.raw)
+	entries, version, err := store.Load(raw.RecordID(p.SessionID))
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	out := SessionLoadResponse{SessionID: p.SessionID, Version: version, Entries: entries}
+	if conc, cv, err := store.GetConclusion(raw.RecordID(p.SessionID)); err == nil {
+		out.Conclusion = string(conc)
+		out.ConclusionVersion = cv
+	}
+	return out, nil
+}
+
+// SessionConcludeResponse reports conclusion save result.
+type SessionConcludeResponse struct {
+	Saved   bool        `json:"saved"`
+	Version raw.Version `json:"version,omitempty"`
+	Reason  string      `json:"reason,omitempty"`
+}
+
+func (s *Server) handleSessionConclude(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		SessionID       string      `json:"sessionId"`
+		Text            string      `json:"text"`
+		ExpectedVersion raw.Version `json:"expectedVersion"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	if p.SessionID == "" {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "sessionId is required", nil)
+	}
+	if s.raw == nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "raw store not configured", nil)
+	}
+	store := session.NewStore(s.raw)
+	var expected *raw.Version
+	if p.ExpectedVersion > 0 {
+		v := p.ExpectedVersion
+		expected = &v
+	}
+	ver, err := store.PutConclusion(raw.RecordID(p.SessionID), []byte(p.Text), expected)
+	if err != nil {
+		if err == raw.ErrVersionConflict {
+			return SessionConcludeResponse{Saved: false, Reason: "version-conflict"}, nil
+		}
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	return SessionConcludeResponse{Saved: true, Version: ver}, nil
 }
 
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {

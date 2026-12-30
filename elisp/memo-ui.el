@@ -36,6 +36,8 @@
 (defvar memo-ui-focus-buffer "*Memo Task Focus*")
 (defvar memo-ui-nodes-buffer "*Memo Nodes*")
 (defvar memo-ui-outline-buffer "*Memo Outline*")
+(defvar memo-ui-sessions-buffer "*Memo Sessions*")
+(defvar memo-ui-session-buffer "*Memo Session*")
 
 (defcustom memo-ui-default-worklog-file nil
   "Default file used when adding worklogs from the tasks view."
@@ -344,6 +346,8 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-sessions-mode) (memo-ui--refresh-sessions (current-buffer)))
+   ((derived-mode-p 'memo-ui-session-mode) (memo-ui--refresh-session (current-buffer) memo-ui--session-id))
    ((derived-mode-p 'memo-ui-outline-mode) (memo-ui--refresh-outline (current-buffer)))
    ((derived-mode-p 'memo-ui-nodes-mode)
     (let ((p memo-ui--nodes-params))
@@ -962,6 +966,153 @@ the buffer after insertion."
         (insert body "\n")))
     (save-buffer)
     id))
+
+;;; AI session views (D76, D129 prototype)
+
+(define-derived-mode memo-ui-sessions-mode special-mode "Memo-Sessions"
+  "Major mode for stored AI sessions.")
+
+(define-key memo-ui-sessions-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-sessions-mode-map (kbd "RET") #'memo-ui-sessions-open)
+(define-key memo-ui-sessions-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--render-sessions (resp &optional buffer)
+  "Render session list RESP into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-sessions-buffer)))
+         (sessions (append (plist-get resp :sessions) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-sessions-mode)
+        (memo-ui-sessions-mode))
+      (setq header-line-format (format "sessions: %d" (length sessions)))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if (null sessions)
+            (insert "No sessions.\n")
+          (dolist (s sessions)
+            (let ((start (point)))
+              (insert (format "%s  (v%s)\n"
+                              (or (plist-get s :sessionId) "")
+                              (plist-get s :version)))
+              (put-text-property start (point) 'memo-ui-session-id
+                                 (plist-get s :sessionId)))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-sessions (&optional buffer)
+  "Refresh session list in BUFFER."
+  (let* ((resp (memo-rpc-session-list))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-sessions-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-sessions-buffer)))))
+    (memo-ui--render-sessions resp buf)
+    resp))
+
+(defun memo-ui-sessions ()
+  "Open the AI sessions list view."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-sessions-buffer)))
+    (memo-ui--refresh-sessions buf)
+    (pop-to-buffer buf)))
+
+(defun memo-ui-sessions-open ()
+  "Open the session at point."
+  (interactive)
+  (let ((id (get-text-property (line-beginning-position) 'memo-ui-session-id)))
+    (unless id (user-error "No session on this line"))
+    (memo-ui-session id)))
+
+(define-derived-mode memo-ui-session-mode special-mode "Memo-Session"
+  "Major mode for one AI session record.")
+
+(define-key memo-ui-session-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-session-mode-map (kbd "c") #'memo-ui-edit-conclusion)
+(define-key memo-ui-session-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--session-id nil)
+(defvar-local memo-ui--conclusion-version 0)
+
+(defun memo-ui--render-session (resp &optional buffer)
+  "Render session detail RESP into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-session-buffer)))
+         (entries (append (plist-get resp :entries) nil))
+         (conclusion (or (plist-get resp :conclusion) "")))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-session-mode)
+        (memo-ui-session-mode))
+      (setq memo-ui--session-id (plist-get resp :sessionId)
+            memo-ui--conclusion-version (or (plist-get resp :conclusionVersion) 0))
+      (setq header-line-format
+            (format "session %s (v%s) conclusion v%s"
+                    memo-ui--session-id (plist-get resp :version)
+                    memo-ui--conclusion-version))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert "--- Entries ---\n")
+        (if (null entries)
+            (insert "(no entries)\n")
+          (dolist (e entries)
+            (insert (format "#%s [%s] submission=%s\n"
+                            (plist-get e :seq) (plist-get e :type)
+                            (or (plist-get e :submissionId) "")))
+            (when-let* ((text (plist-get e :text)))
+              (unless (string-empty-p text) (insert text "\n")))
+            (dolist (m (append (plist-get e :materials) nil))
+              (insert (format "  material[%s] %s %s %s\n"
+                              (plist-get m :order)
+                              (or (plist-get m :blobHash) "")
+                              (or (plist-get m :sourcePath) "")
+                              (or (plist-get m :range) ""))))))
+        (insert (format "\n--- Conclusion (v%s) ---\n" memo-ui--conclusion-version))
+        (insert (if (string-empty-p conclusion) "(none)\n" (concat conclusion "\n")))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-session (&optional buffer session-id)
+  "Refresh session detail view in BUFFER for SESSION-ID."
+  (let* ((id (or session-id (with-current-buffer (or buffer (current-buffer)) memo-ui--session-id)))
+         (resp (memo-rpc-session-load id))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-session-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-session-buffer)))))
+    (memo-ui--render-session resp buf)
+    resp))
+
+(defun memo-ui-session (session-id)
+  "Open the detail view for SESSION-ID."
+  (interactive "sSession ID: ")
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-session-buffer)))
+    (with-current-buffer buf
+      (setq memo-ui--session-id session-id)
+      (unless (derived-mode-p 'memo-ui-session-mode)
+        (memo-ui-session-mode)))
+    (memo-ui--refresh-session buf session-id)
+    (pop-to-buffer buf)))
+
+(defun memo-ui-session-save-conclusion (text)
+  "Save TEXT as the current session's human conclusion and refresh."
+  (interactive "sConclusion: ")
+  (let ((id memo-ui--session-id)
+        (expected memo-ui--conclusion-version))
+    (unless id (user-error "No session in this buffer"))
+    (let ((resp (memo-rpc-session-conclude id text expected)))
+      (unless (plist-get resp :saved)
+        (user-error "Conclusion not saved: %s" (or (plist-get resp :reason) "unknown")))
+      (memo-ui--refresh-session (current-buffer) id)
+      resp)))
+
+(defun memo-ui-edit-conclusion ()
+  "Prompt and save the human conclusion for the current session."
+  (interactive)
+  (let* ((cur (save-excursion
+                (goto-char (point-min))
+                (when (re-search-forward "^--- Conclusion" nil t)
+                  (forward-line 1)
+                  (unless (looking-at "(none)")
+                    (buffer-substring-no-properties (point) (line-end-position))))))
+         (text (read-string "Conclusion: " cur)))
+    (memo-ui-session-save-conclusion text)))
 
 ;;; Outline view
 

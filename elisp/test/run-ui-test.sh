@@ -76,6 +76,18 @@ SCHEDULED: <2026-12-23 Wed> DEADLINE: <2026-12-25 Fri 18:00>
 :END:
 冲突正文
 ORG
+mkdir -p "$tmp/data/records/sessions"
+python3 - "$tmp/data/records/sessions/sess-ui.json" <<'PY'
+import base64, json, sys
+entries = [
+    {"seq": 1, "submissionId": "sub-ui", "type": "user-input", "text": "请比较材料",
+     "materials": [{"order": 1, "blobHash": "abc123", "sourcePath": "/a.org", "range": "Direct"}]},
+    {"seq": 2, "submissionId": "sub-ui", "type": "raw-reply", "text": "模型原始回复"},
+]
+data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
+env = {"version": 2, "data": base64.b64encode(data).decode()}
+open(sys.argv[1], "w").write(json.dumps(env))
+PY
 (cd "$root" && go build -o "$tmp/memo-bin" ./cmd/memo)
 XDG_RUNTIME_DIR="$tmp/run" "$tmp/memo-bin" \
   --data-dir "$tmp/data" --index-dir "$tmp/index" \

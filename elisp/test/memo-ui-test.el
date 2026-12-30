@@ -347,6 +347,25 @@
     (check (string-match-p "conflict-1" (buffer-string)) "diagnostic org id shown")
     (check (string-match-p "diagnostics: 1" header-line-format) "diagnostics header count"))
 
+  ;; AI sessions list/detail and separate human conclusion.
+  (memo-ui-sessions)
+  (with-current-buffer memo-ui-sessions-buffer
+    (check (derived-mode-p 'memo-ui-sessions-mode) "sessions list mode")
+    (check (string-match-p "sess-ui" (buffer-string)) "session listed")
+    (check (string-match-p "v2" (buffer-string)) "session version shown")
+    (goto-char (point-min))
+    (search-forward "sess-ui")
+    (memo-ui-sessions-open))
+  (with-current-buffer memo-ui-session-buffer
+    (check (derived-mode-p 'memo-ui-session-mode) "session detail mode")
+    (check (string-match-p "user-input" (buffer-string)) "session user input entry")
+    (check (string-match-p "模型原始回复" (buffer-string)) "session raw reply entry")
+    (check (string-match-p "material\\[1\\] abc123" (buffer-string)) "session material ref")
+    (check (string-match-p "(none)" (buffer-string)) "session no conclusion initially")
+    (memo-ui-session-save-conclusion "人工结论")
+    (check (string-match-p "人工结论" (buffer-string)) "session conclusion rendered")
+    (check (string-match-p "Conclusion (v1)" (buffer-string)) "session conclusion version"))
+
   ;; Outline view shows hierarchy.
   (memo-ui-outline)
   (with-current-buffer memo-ui-outline-buffer

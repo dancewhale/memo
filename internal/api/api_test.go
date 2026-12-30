@@ -19,6 +19,7 @@ import (
 	"memo/internal/index"
 	"memo/internal/model"
 	"memo/internal/storage/raw"
+	"memo/internal/storage/session"
 )
 
 func hashOf(s string) string {
@@ -286,3 +287,58 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 }
 
 func opTarget(id string) op.Target { return op.Target{Kind: "node", OrgID: id} }
+
+func TestSessionAPIHandlers(t *testing.T) {
+	ctx := context.Background()
+	rawStore, err := raw.OpenFileStore(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := session.NewStore(rawStore)
+	if _, err := store.Append("sess-1", session.Entry{
+		SubmissionID: "sub-1", Type: "user-input", Text: "用户输入",
+		Materials: []session.MaterialRef{{Order: 1, BlobHash: "blob", SourcePath: "/a.org"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{Raw: rawStore})
+	listRaw, err := srv.handleSessionList(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := listRaw.(SessionListResponse)
+	if len(list.Sessions) != 1 || list.Sessions[0].SessionID != "sess-1" || list.Sessions[0].Version != 1 {
+		t.Fatalf("session list = %+v", list)
+	}
+	loadRaw, err := srv.handleSessionLoad(ctx, nil, json.RawMessage(`{"sessionId":"sess-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadRaw.(SessionLoadResponse)
+	if len(loaded.Entries) != 1 || loaded.Entries[0].Type != "user-input" || loaded.Entries[0].SubmissionID != "sub-1" {
+		t.Fatalf("session load = %+v", loaded)
+	}
+	// Save conclusion with version and detect stale expected version.
+	concRaw, err := srv.handleSessionConclude(ctx, nil, json.RawMessage(`{"sessionId":"sess-1","text":"人工结论 v1","expectedVersion":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := concRaw.(SessionConcludeResponse); !r.Saved || r.Version != 1 {
+		t.Fatalf("conclude = %+v", r)
+	}
+	concRaw, err = srv.handleSessionConclude(ctx, nil, json.RawMessage(`{"sessionId":"sess-1","text":"bad","expectedVersion":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := concRaw.(SessionConcludeResponse); r.Saved || r.Reason != "version-conflict" {
+		t.Fatalf("stale conclude = %+v", r)
+	}
+	loadRaw, _ = srv.handleSessionLoad(ctx, nil, json.RawMessage(`{"sessionId":"sess-1"}`))
+	loaded = loadRaw.(SessionLoadResponse)
+	if loaded.Conclusion != "人工结论 v1" || loaded.ConclusionVersion != 1 {
+		t.Fatalf("loaded conclusion = %+v", loaded)
+	}
+	if _, err := srv.handleSessionLoad(ctx, nil, json.RawMessage(`{}`)); err == nil {
+		t.Fatal("missing sessionId should error")
+	}
+}
