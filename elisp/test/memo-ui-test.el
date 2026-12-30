@@ -89,6 +89,16 @@
          "index reflects new task state")
 
   ;; Add progress for a task from the tasks view (target association).
+  ;; Backdated worklog is classified by OCCURRED date.
+  (let ((bid (memo-ui-add-progress-for-task "task-5" org-file "补记进度" "补记内容" "2026-12-20")))
+    (check (and (stringp bid) (> (length bid) 0)) "backdated worklog created")
+    (check (wait-until 5 (lambda ()
+                           (let ((resp (memo-rpc-timeline (list :date "2026-12-20"))))
+                             (cl-some (lambda (e)
+                                        (let ((wl (plist-get e :worklog)))
+                                          (and wl (equal (plist-get (plist-get wl :node) :title) "补记进度"))))
+                                      (append (plist-get resp :entries) nil)))))
+           "backdated worklog classified by occurred date"))
   (let ((wid (memo-ui-add-progress-for-task "task-5" org-file "任务五进度" "针对任务五的进度")))
     (check (and (stringp wid) (> (length wid) 0)) "task progress worklog created")
     (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
@@ -137,9 +147,14 @@
     ;; Jump from timeline worklog entry to source.
     (goto-char (point-min))
     (search-forward "[worklog]")
-    (call-interactively #'memo-ui-open-entry)
-    (check (equal (buffer-file-name) org-file) "open-entry jumped to source org file")
-    (check (string-match-p "实验日志" (buffer-substring (line-beginning-position) (line-end-position))) "jumped heading title"))
+    (let* ((title (get-text-property (line-beginning-position) 'memo-ui-title))
+           (line (buffer-substring (line-beginning-position) (line-end-position))))
+      (check (stringp title) "timeline entry has title: %S" line)
+      (call-interactively #'memo-ui-open-entry)
+      (check (equal (buffer-file-name) org-file) "open-entry jumped to source org file")
+      (check (string-match-p (regexp-quote title)
+                             (buffer-substring (line-beginning-position) (line-end-position)))
+             "jumped heading title")))
   ;; Timeline filters (project/task/tag/date) via RPC params D130.
   (let ((resp (memo-ui--refresh-timeline memo-ui-timeline-buffer
                                          (list :projectOrgId "proj-1"

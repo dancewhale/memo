@@ -554,6 +554,9 @@ content when the original basis was unavailable."
     (unless file (user-error "No source file for this line"))
     (let* ((orgid (get-text-property (line-beginning-position) 'memo-ui-orgid))
            (buf (find-file-noselect file t)))
+      (with-current-buffer buf
+        (when (and (not (buffer-modified-p)) (buffer-file-name))
+          (ignore-errors (revert-buffer t t t))))
       (pop-to-buffer buf)
       (goto-char (point-min))
       (when (and (or (null title) (string-empty-p title))
@@ -562,9 +565,9 @@ content when the original basis was unavailable."
           (message "Memo: node ID %S not found in %s" orgid file)))
       (when (and title (not (string-empty-p title)))
         (unless (re-search-forward
-                 (concat "^\\*+\\s-+\\(?:[A-Z]+\\s-+\\)?\\(?:\\[[#][A-Za-z0-9]+\\]\\s-+\\)?"
+                 (concat "^\\*+[ \t]+\\(?:[A-Z]+[ \t]+\\)?\\(?:\\[[#][A-Za-z0-9]+\\][ \t]+\\)?"
                          (regexp-quote title)
-                         "\\(?:\\s-+:.*:\\)?\\s-*$")
+                         "\\(?:[ \t]+:.*:\\)?[ \t]*$")
                  nil t)
           (message "Memo: heading %S not found in %s" title file))))))
 
@@ -644,7 +647,7 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                       :preconditions (list :expectedState state))))
       (memo-ui--send-bind bind))))
 
-(defun memo-ui-add-progress-for-task (target-org-id file title &optional body)
+(defun memo-ui-add-progress-for-task (target-org-id file title &optional body occurred)
   "Add a worklog for TARGET-ORG-ID in FILE and return the new Org ID."
   (unless (and (stringp file) (not (string-empty-p file)))
     (user-error "Worklog file is required"))
@@ -652,7 +655,7 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
     (with-current-buffer buf
       (unless (derived-mode-p 'org-mode)
         (org-mode))
-      (memo-ui-add-worklog target-org-id title body))))
+      (memo-ui-add-worklog target-org-id title body occurred))))
 
 (defun memo-ui-add-progress (target-org-id file title &optional body)
   "Add a worklog for the task at point in the tasks view (prototype)."
@@ -932,15 +935,25 @@ QUESTION-IDS is a comma-separated string of Org IDs or a list of strings."
           (throw 'found id))))
     (format "memo-%s-%d" (format-time-string "%Y%m%dT%H%M%S") (random 1000000))))
 
-(defun memo-ui-add-worklog (target-org-id title &optional body)
+(defun memo-ui--normalize-occurred (occurred default)
+  "Normalize OCCURRED timestamp string or return DEFAULT."
+  (if (and (stringp occurred) (not (string-empty-p (string-trim occurred))))
+      (let ((s (string-trim occurred)))
+        (if (string-match-p "^[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}$" s)
+            (format "<%s>" s)
+          s))
+    default))
+
+(defun memo-ui-add-worklog (target-org-id title &optional body occurred)
   "Append a new worklog heading at the end of the current Org buffer (prototype).
 Uses candidate fields OCCURRED/CREATED/TARGET_ID and a generated Org ID; saves
-the buffer after insertion."
+the buffer after insertion. OCCURRED defaults to the current time."
   (interactive
    (list (read-string "Target Org ID (empty=unattributed): "
                       (or (and (derived-mode-p 'org-mode) (org-entry-get nil "ID")) ""))
          (read-string "Title: ")
-         (read-string "Body (optional): ")))
+         (read-string "Body (optional): ")
+         (read-string "Occurred (Org timestamp or YYYY-MM-DD, empty=now): ")))
   (unless (derived-mode-p 'org-mode)
     (user-error "Not in an Org buffer"))
   (unless buffer-file-name
@@ -948,7 +961,8 @@ the buffer after insertion."
   (unless (and (stringp title) (not (string-empty-p title)))
     (user-error "Title is required"))
   (let ((id (memo-ui--generate-org-id))
-        (ts (memo-ui--org-timestamp-now)))
+        (ts (memo-ui--org-timestamp-now))
+        (occ (memo-ui--normalize-occurred occurred (memo-ui--org-timestamp-now))))
     (save-excursion
       (goto-char (point-max))
       (unless (bolp) (insert "\n"))
@@ -960,7 +974,7 @@ the buffer after insertion."
       (when (and (stringp target-org-id) (not (string-empty-p target-org-id)))
         (insert (format ":TARGET_ID: %s\n" target-org-id)))
       (insert (format ":CREATED: %s\n" ts))
-      (insert (format ":OCCURRED: %s\n" ts))
+      (insert (format ":OCCURRED: %s\n" occ))
       (insert ":END:\n")
       (when (and (stringp body) (not (string-empty-p body)))
         (insert body "\n")))
