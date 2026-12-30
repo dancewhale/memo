@@ -329,3 +329,73 @@ func TestReportedOpenFilesProtection(t *testing.T) {
 		t.Fatalf("write after clear err = %v", err)
 	}
 }
+
+type fakeEmacsProbe struct {
+	reachable bool
+	unknown   bool
+	files     []string
+	filesErr  error
+}
+
+func (f fakeEmacsProbe) Probe(ctx context.Context) (bool, bool, error) {
+	return f.reachable, f.unknown, nil
+}
+
+func (f fakeEmacsProbe) NativeOpenFiles(ctx context.Context) ([]string, error) {
+	return f.files, f.filesErr
+}
+
+func TestEmacsProbeProtectsOpenFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "native.org")
+	other := filepath.Join(dir, "other.org")
+	content := []byte("* TODO 任务\n")
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := contentHash(content)
+	svc := NewService()
+
+	// Reachable Emacs with the file open protects it.
+	svc.SetEmacsProbe(fakeEmacsProbe{reachable: true, files: []string{path}})
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, nil); !errors.Is(err, ErrOpenDocument) {
+		t.Fatalf("native open protection err = %v", err)
+	}
+	// A different open file does not block the target.
+	if _, err := svc.ApplyUnopened(context.Background(), other, other, hash, nil); err != nil {
+		t.Fatalf("unrelated native file blocked write: %v", err)
+	}
+	// Symlinked native path resolves to real path.
+	link := filepath.Join(dir, "link.org")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	svc.SetEmacsProbe(fakeEmacsProbe{reachable: true, files: []string{link}})
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); !errors.Is(err, ErrOpenDocument) {
+		t.Fatalf("symlink native open err = %v", err)
+	}
+	// Probe unknown/failure allows independently validated write (D110).
+	svc.SetEmacsProbe(fakeEmacsProbe{unknown: true})
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("unknown probe blocked write: %v", err)
+	}
+	svc.SetEmacsProbe(fakeEmacsProbe{reachable: true, filesErr: errors.New("native failed")})
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("native failure blocked write: %v", err)
+	}
+	// Ambiguous native path resolution is conservative.
+	svc.SetEmacsProbe(fakeEmacsProbe{reachable: true, files: []string{filepath.Join(dir, "missing-link.org")}})
+	// missing path resolves to cleaned absolute path (not target), so allowed.
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("missing unrelated native path blocked write: %v", err)
+	}
+	// When an RPC client reports open files (even empty), native probe is skipped.
+	svc.SetEmacsProbe(fakeEmacsProbe{reachable: true, files: []string{path}})
+	svc.ReportOpenFiles("rpc:1", nil)
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("reporter present should skip native probe: %v", err)
+	}
+}

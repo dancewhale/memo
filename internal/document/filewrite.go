@@ -65,6 +65,31 @@ func (s *Service) ApplyUnopened(ctx context.Context, accessPath, realPath, baseH
 	if openTokens == 1 || reported {
 		return ApplyUnopenedResult{}, ErrOpenDocument
 	}
+	// When no collaboration source reports open files, consult emacsclient
+	// native detection (D109-D111); probe failures fall back to D110 allowing
+	// an independently validated write.
+	s.mu.Lock()
+	probe := s.emacsProbe
+	hasReporter := len(s.reportedOpen) > 0
+	s.mu.Unlock()
+	if !hasReporter && probe != nil {
+		reachable, unknown, err := probe.Probe(ctx)
+		if err == nil && !unknown && reachable {
+			files, ferr := probe.NativeOpenFiles(ctx)
+			if ferr == nil {
+				for _, f := range files {
+					rp, rerr := resolveFSPath(f)
+					if rerr != nil {
+						// Cannot rule out that this ambiguous path refers to the target.
+						return ApplyUnopenedResult{}, ErrOpenDocument
+					}
+					if rp == realPath {
+						return ApplyUnopenedResult{}, ErrOpenDocument
+					}
+				}
+			}
+		}
+	}
 
 	content, err := os.ReadFile(realPath)
 	if err != nil {

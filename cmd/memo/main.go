@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"memo/internal/adapter"
 	"memo/internal/api"
 	"memo/internal/app"
 	"memo/internal/config"
@@ -67,6 +68,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 	}
 
 	docs := document.NewService()
+	docs.SetEmacsProbe(emacsprobe{})
 	rpcSrv := rpc.NewServer(rpc.Options{MaxMessageBytes: cfg.MaxMessageBytes, Document: docs})
 	lspSrv := lsp.NewServer(lsp.Options{MaxMessageBytes: cfg.MaxMessageBytes, Document: docs})
 	docs.SetEditorClient(lspSrv)
@@ -136,4 +138,17 @@ func run(args []string, getenv func(string) string, stderr io.Writer) error {
 		return runErr
 	}
 	return stopErr
+}
+
+type emacsprobe struct{}
+
+func (emacsprobe) Probe(ctx context.Context) (bool, bool, error) {
+	p := adapter.NewEmacsclientProbe("emacsclient", 2*time.Second)
+	res, err := p.Probe(ctx)
+	return res.Reachable, res.Unknown, err
+}
+
+func (emacsprobe) NativeOpenFiles(ctx context.Context) ([]string, error) {
+	p := adapter.NewEmacsclientProbe("emacsclient", 2*time.Second)
+	return p.NativeOpenFiles(ctx)
 }

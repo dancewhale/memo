@@ -71,7 +71,7 @@
 
 ## 下一轮建议
 
-D130、D131 已把业务 RPC 方法与首批操作字段升级为正式决策。已补充 `internal/domain/content` Record 边界计算（D56–D58、D67）。已实现 AI 会话原始记录存储原型（`internal/storage/session`）与显式选材提交编排（`internal/app/ai.go`，含材料快照与重试去重）。下一步建议：确认 `task.set-state`、`node.promote`、`task.convert-project` 与关系查询原型字段并升级为正式决策（D132+），同时决定无 ID 候选的 ID 生成格式（D44、D46）与转项目属性清理方式（D54）；继续补齐工作日志写入等操作（涉及 D69 等开放问题）、Emacs 界面过滤/分页与真实语料性能验证。
+D130、D131 已把业务 RPC 方法与首批操作字段升级为正式决策。已补充 `internal/domain/content` Record 边界计算（D56–D58、D67）。已接入 Emacs 原生打开文件检测到独立写保护（D109–D111）。已实现 AI 会话原始记录存储原型（`internal/storage/session`）与显式选材提交编排（`internal/app/ai.go`，含材料快照与重试去重）。下一步建议：确认 `task.set-state`、`node.promote`、`task.convert-project` 与关系查询原型字段并升级为正式决策（D132+），同时决定无 ID 候选的 ID 生成格式（D44、D46）与转项目属性清理方式（D54）；继续补齐工作日志写入等操作（涉及 D69 等开放问题）、Emacs 界面过滤/分页与真实语料性能验证。
 
 外部目标编码、Go/Emacs 协议实现细节和具体存储选型可延期。此前已在临时环境验证 Eglot 同步和裸 Org ID 自定义链接，详见 [Go 调研](technical/go-document-research.md)、[Emacs 调研](technical/emacs-document-research.md)与[自定义链接验证](technical/documents.md)。D63 新格式仍待实测。
 

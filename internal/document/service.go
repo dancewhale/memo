@@ -29,6 +29,15 @@ type Service struct {
 	cache   map[string]*originalCache
 
 	reportedOpen map[string]map[string]bool // source -> real paths
+	emacsProbe   EmacsProbe
+}
+
+// EmacsProbe detects whether Emacs is reachable and which base buffers visit
+// files (D109, D111). Unknown probe failures must not block independent writes
+// when collaboration is completely lost (D110).
+type EmacsProbe interface {
+	Probe(ctx context.Context) (reachable bool, unknown bool, err error)
+	NativeOpenFiles(ctx context.Context) ([]string, error)
 }
 
 type originalCache struct {
@@ -67,6 +76,13 @@ func NewService() *Service {
 func (s *Service) SetEditorClient(e EditorClient) {
 	s.mu.Lock()
 	s.editor = e
+	s.mu.Unlock()
+}
+
+// SetEmacsProbe configures emacsclient-based native open-file detection.
+func (s *Service) SetEmacsProbe(p EmacsProbe) {
+	s.mu.Lock()
+	s.emacsProbe = p
 	s.mu.Unlock()
 }
 
