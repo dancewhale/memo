@@ -218,6 +218,7 @@ LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D
 - `relation.add`：参数 `relation`（`memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for`）、`targetOrgId`、可选 `description`（不含方括号）；同关系同来源同目标已存在时 `duplicate`；比较 `title`、`kind`；在直接正文末尾追加关系链接并补齐换行。
 - `task.set-state`（D132）：参数 `state` 为 `TODO`/`DOING`/`WAITING`/`DONE`/`CANCELLED`；必要前提 `preconditions.expectedState` 必填且匹配当前状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅替换 TODO 关键字，目标状态与当前相同返回 `already-done`。
 - `node.promote`（D132）：参数 `kind`（`task`/`project`）；必要前提 `preconditions.expectedState` 必填且匹配当前状态，候选具有已有 Org ID 且 `KIND` 为空；比较 `title`、`kind`、`todoKeyword`；在属性抽屉写入或补充 `KIND`（无 ID 候选的补写待 ID 格式确认）。
+- `memo/index/sync` / `memo/index/rebuild`（原型，字段待正式确认）：触发当前配置 Org 根与原始记录域的按需同步或全量重建，返回 `{started, reason?, coverage}`；重建进行中返回 `started: false, reason: "rebuild-in-progress"`。
 - `memo/session/list` / `memo/session/load` / `memo/session/conclude`（D133，字段待 A1 确认）：列出原始会话记录、读取 JSONL 条目与人工结论、保存带预期版本的人工结论（版本冲突返回 `saved: false, reason: version-conflict`）。
 - `memo/query/nodes`（D133）：参数 `kind` 必填，可选 `tag`、`limit`（默认 100）；返回 `{kind, items:[{node, file}], coverage}`。
 - `memo/query/record`（D133）：参数 `realPath`、`orgId`；按 Saved 文件解析并返回节点 Direct/Record/Subtree 字节范围、Record 文本片段与排除的独立记录列表（D56–D58、D67）。

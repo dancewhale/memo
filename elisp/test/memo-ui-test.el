@@ -29,6 +29,10 @@
   (check (eq (lookup-key memo-command-map (kbd "s")) #'memo-ui-search)
          "memo command map search binding")
   (check (keymapp memo-mode-map) "memo mode map available")
+  (check (eq (lookup-key memo-command-map (kbd "S")) #'memo-ui-sessions)
+         "memo command map sessions binding")
+  (check (eq (lookup-key memo-command-map (kbd "y")) #'memo-ui-sync)
+         "memo command map sync binding")
   ;; Wait for initial index.
   (check (wait-until 8 (lambda ()
                          (condition-case nil
@@ -346,6 +350,10 @@
     (check (string-match-p "kind-state-conflict" (buffer-string)) "conflict diagnostic shown")
     (check (string-match-p "conflict-1" (buffer-string)) "diagnostic org id shown")
     (check (string-match-p "diagnostics: 1" header-line-format) "diagnostics header count"))
+
+  ;; On-demand index sync RPC works from Emacs.
+  (let ((resp (memo-ui-sync)))
+    (check (plist-get resp :started) "on-demand index sync started"))
 
   ;; AI sessions list/detail and separate human conclusion.
   (memo-ui-sessions)

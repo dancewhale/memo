@@ -211,6 +211,24 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	if _, err := srv.handleRecord(ctx, nil, json.RawMessage(`{"realPath":"`+orgPath+`","orgId":"missing"}`)); err == nil {
 		t.Fatal("missing node should error")
 	}
+	// On-demand index sync and rebuild handlers.
+	idxResRaw, err := srv.handleIndexSync(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !idxResRaw.(IndexOperationResponse).Started {
+		t.Fatalf("index sync = %+v", idxResRaw)
+	}
+	rebRaw, err := srv.handleIndexRebuild(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rebRaw.(IndexOperationResponse).Started {
+		t.Fatalf("index rebuild = %+v", rebRaw)
+	}
+	if err := idx.WaitRebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
 	// Saved search prototype.
 	searchRaw, err := srv.handleSearch(ctx, nil, json.RawMessage(`{"query":"正文"}`))
 	if err != nil {

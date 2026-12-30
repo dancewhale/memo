@@ -1183,6 +1183,28 @@ the buffer after insertion."
     (memo-ui--refresh-outline buf)
     (pop-to-buffer buf)))
 
+;;; Index operations
+
+(defun memo-ui-sync ()
+  "Ask the Go service to sync Org roots and raw domains now."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let* ((resp (memo-rpc-index-sync))
+         (cov (plist-get resp :coverage)))
+    (message "Memo: index sync requested (%s)" (memo-ui--coverage-text cov))
+    resp))
+
+(defun memo-ui-rebuild ()
+  "Ask the Go service to rebuild the derived index generation."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let* ((resp (memo-rpc-index-rebuild))
+         (cov (plist-get resp :coverage)))
+    (if (plist-get resp :started)
+        (message "Memo: rebuild started (%s)" (memo-ui--coverage-text cov))
+      (message "Memo: rebuild not started (%s)" (or (plist-get resp :reason) "unknown")))
+    resp))
+
 ;;; Kind-filtered node views (Question/Judgment/Note)
 
 (define-derived-mode memo-ui-nodes-mode special-mode "Memo-Nodes"

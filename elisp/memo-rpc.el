@@ -289,6 +289,14 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
   (memo-rpc-request 'memo/query/coverage
                     (when scope (list :scope (vconcat scope)))))
 
+(defun memo-rpc-index-sync ()
+  "Request an on-demand index sync (prototype)."
+  (memo-rpc-request 'memo/index/sync nil))
+
+(defun memo-rpc-index-rebuild ()
+  "Request an index rebuild (prototype)."
+  (memo-rpc-request 'memo/index/rebuild nil))
+
 (defun memo-rpc-session-list ()
   "List stored AI sessions (prototype)."
   (memo-rpc-request 'memo/session/list nil))

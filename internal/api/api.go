@@ -85,6 +85,8 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/session/list", s.handleSessionList)
 	r.Register("memo/session/load", s.handleSessionLoad)
 	r.Register("memo/session/conclude", s.handleSessionConclude)
+	r.Register("memo/index/sync", s.handleIndexSync)
+	r.Register("memo/index/rebuild", s.handleIndexRebuild)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -554,6 +556,50 @@ func (s *Server) handleSessionConclude(ctx context.Context, conn *jsonrpc.Conn, 
 		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
 	}
 	return SessionConcludeResponse{Saved: true, Version: ver}, nil
+}
+
+// IndexOperationResponse reports an on-demand sync/rebuild request (D129).
+type IndexOperationResponse struct {
+	Started  bool           `json:"started"`
+	Reason   string         `json:"reason,omitempty"`
+	Coverage model.Coverage `json:"coverage"`
+}
+
+func (s *Server) handleIndexSync(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	if s.idx == nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "index not configured", nil)
+	}
+	if err := s.SyncOnce(ctx); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	cov, _ := s.idx.Coverage(ctx, nil)
+	return IndexOperationResponse{Started: true, Coverage: cov}, nil
+}
+
+func (s *Server) handleIndexRebuild(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	if s.idx == nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "index not configured", nil)
+	}
+	var paths []string
+	complete := true
+	if len(s.orgRoots) > 0 {
+		p, c, err := s.scanner.Scan(ctx, s.orgRoots)
+		if err != nil {
+			complete = false
+		} else {
+			paths = p
+			complete = c
+		}
+	}
+	if err := s.idx.Rebuild(ctx, paths, s.rawDomains, complete); err != nil {
+		if errors.Is(err, index.ErrRebuildInProgress) {
+			cov, _ := s.idx.Coverage(ctx, nil)
+			return IndexOperationResponse{Started: false, Reason: "rebuild-in-progress", Coverage: cov}, nil
+		}
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	cov, _ := s.idx.Coverage(ctx, nil)
+	return IndexOperationResponse{Started: true, Coverage: cov}, nil
 }
 
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
