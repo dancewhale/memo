@@ -180,10 +180,15 @@ func Build(ds *model.Dataset) *Index {
 			})
 		}
 	}
+	// Archive tags exclude nodes and their descendants from active views (D138).
+	archived := archivedNodes(ds)
 	// Pass 1: collect formal tasks, projects and candidates.
 	for _, n := range ds.Nodes {
 		f := ix.fileMap[n.FileID]
 		key := NodeKey{FileID: n.FileID, NodeSeq: n.Seq}
+		if archived[key] {
+			continue
+		}
 		switch {
 		case IsFormalTask(n):
 			entry := TaskEntry{Node: n, File: f, Key: key}
@@ -496,5 +501,50 @@ func (ix *Index) TaskDescendants(t TaskEntry) []TaskEntry {
 		}
 	}
 	walk(t.Key)
+	return out
+}
+
+// archivedNodes computes whether each node is archived via an ARCHIVE tag on
+// itself or an ancestor (D138). Archived nodes remain available to history,
+// search and record queries over the dataset.
+func archivedNodes(ds *model.Dataset) map[NodeKey]bool {
+	out := make(map[NodeKey]bool, len(ds.Nodes))
+	byKey := make(map[NodeKey]model.Node, len(ds.Nodes))
+	var hasArchiveTag = func(n model.Node) bool {
+		for _, t := range n.Tags {
+			if strings.EqualFold(t, "ARCHIVE") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range ds.Nodes {
+		byKey[NodeKey{FileID: n.FileID, NodeSeq: n.Seq}] = n
+	}
+	var visit func(key NodeKey) bool
+	visit = func(key NodeKey) bool {
+		if v, ok := out[key]; ok {
+			return v
+		}
+		n, ok := byKey[key]
+		if !ok {
+			return false
+		}
+		if hasArchiveTag(n) {
+			out[key] = true
+			return true
+		}
+		if n.ParentSeq >= 0 {
+			if v := visit(NodeKey{FileID: n.FileID, NodeSeq: n.ParentSeq}); v {
+				out[key] = true
+				return true
+			}
+		}
+		out[key] = false
+		return false
+	}
+	for key := range byKey {
+		visit(key)
+	}
 	return out
 }

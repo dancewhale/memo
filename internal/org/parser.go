@@ -81,6 +81,7 @@ type Planning struct {
 type LogEvent struct {
 	Seq          int        `json:"seq"`  // per-node document order
 	Type         string     `json:"type"` // "state" or "clock"
+	OccurrenceID string     `json:"occurrenceId,omitempty"`
 	TargetState  string     `json:"targetState,omitempty"`
 	FromState    string     `json:"fromState,omitempty"`
 	Timestamp    Timestamp  `json:"timestamp"`
@@ -117,6 +118,7 @@ var (
 	planningLineRe = regexp.MustCompile(`(?i)^[ \t]*(?:SCHEDULED|DEADLINE|CLOSED):`)
 	planningItemRe = regexp.MustCompile(`(?i)(SCHEDULED|DEADLINE|CLOSED):[ \t]*(<[^>]+>|\[[^\]]+\])`)
 	stateLineRe    = regexp.MustCompile(`^[ \t]*-[ \t]+State[ \t]+"([^"]*)"[ \t]+from[ \t]+"([^"]*)"(?:[ \t]+from[ \t]+"[^"]*")?`)
+	occurrenceRe   = regexp.MustCompile(`(?i):MEMO_COMPLETION_ID:[ \t]*([A-Za-z0-9-]+)`)
 	clockLineRe    = regexp.MustCompile(`^[ \t]*CLOCK:[ \t]*(\[[^\]]+\])(?:[ \t]*--[ \t]*(\[[^\]]+\]))?(?:[ \t]*=>[ \t]*(\S+))?`)
 	linkRe         = regexp.MustCompile(`\[\[([^\[\]]+)\](?:\[([^\[\]]*)\])?\]`)
 )
@@ -485,14 +487,19 @@ func parseLogbookLine(node *Node, ln lineInfo, eventSeq *int) {
 		}
 		idx := strings.Index(text, rawTS)
 		ts.Range = ByteRange{Start: ln.start + idx, End: ln.start + idx + len(rawTS)}
+		occ := ""
+		if om := occurrenceRe.FindStringSubmatch(text); om != nil {
+			occ = om[1]
+		}
 		node.LogEvents = append(node.LogEvents, LogEvent{
-			Seq:         *eventSeq,
-			Type:        "state",
-			TargetState: m[1],
-			FromState:   m[2],
-			Timestamp:   ts,
-			Raw:         strings.TrimSpace(text),
-			Range:       ByteRange{Start: ln.start, End: ln.content},
+			Seq:          *eventSeq,
+			Type:         "state",
+			OccurrenceID: occ,
+			TargetState:  m[1],
+			FromState:    m[2],
+			Timestamp:    ts,
+			Raw:          strings.TrimSpace(text),
+			Range:        ByteRange{Start: ln.start, End: ln.content},
 		})
 		*eventSeq++
 		return

@@ -60,6 +60,7 @@ type Planning struct {
 type LogEvent struct {
 	Seq          int        `json:"seq"`
 	Type         string     `json:"type"` // "state" or "clock"
+	OccurrenceID string     `json:"occurrenceId,omitempty"`
 	TargetState  string     `json:"targetState,omitempty"`
 	FromState    string     `json:"fromState,omitempty"`
 	Timestamp    Timestamp  `json:"timestamp"`

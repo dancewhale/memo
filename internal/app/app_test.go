@@ -145,8 +145,11 @@ func TestSingleSavedUnopenedCompleteAndSavedEvent(t *testing.T) {
 		t.Fatal("unopened write should not call Emacs applyEdit")
 	}
 	got := readFileT(t, path)
-	if !strings.Contains(got, "* DONE [#A] 任务 :tag:") || strings.Contains(got, "TODO") {
+	if !strings.Contains(got, "* DONE [#A] 任务 :tag:") || strings.Contains(got, "* TODO") {
 		t.Fatalf("file content = %q", got)
+	}
+	if !strings.Contains(got, `- State "DONE" from "TODO"`) || !strings.Contains(got, ":MEMO_COMPLETION_ID: ") {
+		t.Fatalf("completion logbook missing: %q", got)
 	}
 	// SavedEvent published with new hash and go-write trigger.
 	select {
@@ -268,11 +271,14 @@ func TestSingleSavedToLiveAutoRetryAndConfirmation(t *testing.T) {
 		t.Fatalf("apply params = %+v", call)
 	}
 	docEdit := call.Edit.DocumentChanges[0]
-	if docEdit.TextDocument.Version != 13 || docEdit.TextDocument.URI != "file://"+filepath.ToSlash(path) || len(docEdit.Edits) != 1 {
+	if docEdit.TextDocument.Version != 13 || docEdit.TextDocument.URI != "file://"+filepath.ToSlash(path) || len(docEdit.Edits) != 2 {
 		t.Fatalf("text document edit = %+v", docEdit)
 	}
 	if docEdit.Edits[0].NewText != "DONE" || docEdit.Edits[0].Range.Start.Line != 0 || docEdit.Edits[0].Range.Start.Character != 2 || docEdit.Edits[0].Range.End.Character != 6 {
 		t.Fatalf("edit = %+v", docEdit.Edits[0])
+	}
+	if !strings.Contains(docEdit.Edits[1].NewText, ":LOGBOOK:") || !strings.Contains(docEdit.Edits[1].NewText, ":MEMO_COMPLETION_ID: ") {
+		t.Fatalf("logbook edit = %+v", docEdit.Edits[1])
 	}
 	if res.ReadBasis == nil || res.ReadBasis.Version != 13 || res.ReadBasis.ReadMode != app.ReadModeLive {
 		t.Fatalf("basis = %+v", res.ReadBasis)

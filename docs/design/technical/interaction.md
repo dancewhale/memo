@@ -255,6 +255,15 @@ Saved 列表来自 work.org V10，未返回正文。操作需要比较正文，�
 - `relation.add` 校验已注册关系与参数，重复关联返回 `duplicate` 并跳过；成功后按正文换行规则追加关系链接，原有正文与子标题不变；比较范围仅为标题/类型。
 - 未知操作、缺失参数或前提按 `precondition-mismatch` 拒绝且不写入；新增操作沿用 D128 三阶段契约与 D130 结果模型。
 
+## 身份、日期、授权与任务语义验收（D134–D139，原型已实现）
+
+- 缺 Org ID 候选可通过 `nodeSeq` 转正，单次计划补写 UUID `:ID:` 与 `:KIND:` 并保留规划行/正文；已有 ID 冲突会避让（D134）。
+- `task.convert-project` 移除 `NEXT` 与 `AVAILABLE_FROM`，其余属性与正文保留（D135）。
+- 新建工作日志写入 `OCCURRED`/`CREATED`/可选 `TARGET_ID`，补记时间按 `OCCURRED` 归类；新建日记写入 `DATE`/`CREATED`，查询优先 `DATE` 并可回退旧 `CREATED`（D136）。
+- AI 记录仅保存可见往来与材料引用/快照/人工结论；默认仅显式选材、无全库查询/自动外发、写入必须预览且无命令执行（D137）。
+- 归档标签排除活动任务/项目/候选与完成时间线；取消前置解除依赖（查询实现时遵循）；`CONTEXTS` 默认 OR 可显式 AND；完成操作在 LOGBOOK 写 `:MEMO_COMPLETION_ID:` 并在时间线返回 `occurrenceId`（D138）。
+- 旧 Org 文件不自动迁移，仅新约定记录进入领域视图（D139）。
+
 ## 任务扩展操作与扩展查询验收（D132、D133，原型已实现）
 
 - `task.set-state`、`task.convert-project`、`node.promote` 按 D132 校验 `expectedState`、`KIND`/候选状态、任务祖先/项目后代与已有 ID，错误场景返回 `already-done` 或 `precondition-mismatch` 且不写原文；成功时保留源码其余部分，`task.convert-project` 移除 `NEXT`。

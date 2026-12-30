@@ -1,6 +1,6 @@
 // Package journal implements personal journal read queries (D04, D06, R-JOURNAL-01/02).
 // Journal nodes are separated physically from worklogs; date classification
-// uses the candidate CREATED property pending open field-format decisions.
+// uses DATE when present and falls back to CREATED for older entries (D136).
 package journal
 
 import (
@@ -78,13 +78,20 @@ func Query(ds *model.Dataset, p Params) []Entry {
 			}
 		}
 		var date DateInfo
-		if raw, ok := n.PropertyValue("CREATED"); ok {
-			if ts, ok := org.ParseTimestamp(strings.TrimSpace(raw)); ok {
-				date = DateInfo{
-					HasDate: true, Year: ts.Year, Month: ts.Month, Day: ts.Day,
-					HasTime: ts.HasTime, Hour: ts.Hour, Minute: ts.Minute, Source: "created",
-				}
+		for _, candidate := range []struct{ key, source string }{{"DATE", "date"}, {"CREATED", "created"}} {
+			raw, ok := n.PropertyValue(candidate.key)
+			if !ok {
+				continue
 			}
+			ts, ok := org.ParseTimestamp(strings.TrimSpace(raw))
+			if !ok {
+				continue
+			}
+			date = DateInfo{
+				HasDate: true, Year: ts.Year, Month: ts.Month, Day: ts.Day,
+				HasTime: ts.HasTime, Hour: ts.Hour, Minute: ts.Minute, Source: candidate.source,
+			}
+			break
 		}
 		if p.Date != "" {
 			if !date.HasDate || date.DateString() != p.Date {

@@ -123,6 +123,18 @@ func (SetStateOperation) Plan(doc *org.Document, req op.Request) (op.PlanResult,
 		EndByte:     node.TodoRange.End,
 		Replacement: []byte(want),
 	}}
-	sort.Slice(edits, func(i, j int) bool { return edits[i].StartByte < edits[j].StartByte })
+	if want == "DONE" {
+		logEdit, err := completionLogEdit(doc, node, node.TodoKeyword, "DONE")
+		if err != nil {
+			return op.PlanResult{}, err
+		}
+		edits = append(edits, logEdit)
+	}
+	sort.Slice(edits, func(i, j int) bool {
+		if edits[i].StartByte != edits[j].StartByte {
+			return edits[i].StartByte < edits[j].StartByte
+		}
+		return edits[i].EndByte < edits[j].EndByte
+	})
 	return op.PlanResult{Edits: edits, Description: "state-set"}, nil
 }

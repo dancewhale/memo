@@ -13,8 +13,9 @@ import (
 
 // Target identifies the operation target by stable identity.
 type Target struct {
-	Kind  string `json:"kind"` // "node"
-	OrgID string `json:"orgId"`
+	Kind    string `json:"kind"` // "node"
+	OrgID   string `json:"orgId,omitempty"`
+	NodeSeq *int   `json:"nodeSeq,omitempty"` // ephemeral target for candidate IDs (D134)
 }
 
 // Request carries target, operation params and query-returned preconditions.
@@ -92,6 +93,22 @@ func FindUniqueNode(doc *org.Document, orgID string) (org.Node, CheckStatus) {
 	return *found, CheckOK
 }
 
+// FindNode locates the target node by stable Org ID, or by document NodeSeq
+// for the candidate-without-ID promotion flow (D134). NodeSeq is only valid
+// within the bound document version.
+func FindNode(doc *org.Document, target Target) (org.Node, CheckStatus) {
+	if target.OrgID != "" {
+		return FindUniqueNode(doc, target.OrgID)
+	}
+	if target.NodeSeq != nil {
+		if doc == nil || *target.NodeSeq < 0 || *target.NodeSeq >= len(doc.Nodes) {
+			return org.Node{}, CheckTargetMissing
+		}
+		return doc.Nodes[*target.NodeSeq], CheckOK
+	}
+	return org.Node{}, CheckTargetMissing
+}
+
 // FieldValue extracts a compare-scope field from a node.
 func FieldValue(n org.Node, field string) string {
 	switch field {
@@ -112,11 +129,11 @@ func FieldValue(n org.Node, field string) string {
 // CompareByFields compares the requested fields of the target node between
 // two versions. Missing/ambiguous targets are reported as not comparable.
 func CompareByFields(orig, cur *org.Document, req Request, fields []string) CompareResult {
-	on, st := FindUniqueNode(orig, req.Target.OrgID)
+	on, st := FindNode(orig, req.Target)
 	if st != CheckOK {
 		return CompareResult{Comparable: false, Reason: "original-" + string(st)}
 	}
-	cn, st := FindUniqueNode(cur, req.Target.OrgID)
+	cn, st := FindNode(cur, req.Target)
 	if st != CheckOK {
 		return CompareResult{Comparable: false, Reason: string(st)}
 	}

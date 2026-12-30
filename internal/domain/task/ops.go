@@ -3,6 +3,7 @@ package task
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 
 	"memo/internal/document"
@@ -98,12 +99,21 @@ func (CompleteOperation) Plan(doc *org.Document, req op.Request) (op.PlanResult,
 	if string(doc.Content[node.TodoRange.Start:node.TodoRange.End]) != node.TodoKeyword {
 		return op.PlanResult{}, errors.New("task complete: TODO keyword range mismatch")
 	}
-	return op.PlanResult{
-		Edits: []document.Edit{{
-			StartByte:   node.TodoRange.Start,
-			EndByte:     node.TodoRange.End,
-			Replacement: []byte("DONE"),
-		}},
-		Description: "done",
-	}, nil
+	edits := []document.Edit{{
+		StartByte:   node.TodoRange.Start,
+		EndByte:     node.TodoRange.End,
+		Replacement: []byte("DONE"),
+	}}
+	logEdit, err := completionLogEdit(doc, node, node.TodoKeyword, "DONE")
+	if err != nil {
+		return op.PlanResult{}, err
+	}
+	edits = append(edits, logEdit)
+	sort.Slice(edits, func(i, j int) bool {
+		if edits[i].StartByte != edits[j].StartByte {
+			return edits[i].StartByte < edits[j].StartByte
+		}
+		return edits[i].EndByte < edits[j].EndByte
+	})
+	return op.PlanResult{Edits: edits, Description: "done"}, nil
 }

@@ -1,6 +1,6 @@
 # 决策登记表
 
-本文是所有已确认决策的唯一规范来源。D01–D133 保留原编号，按主题归类，不按提出时间排列。需求、架构、工作流和技术文档只引用 D 编号，不重复定义决策内容。
+本文是所有已确认决策的唯一规范来源。D01–D139 保留原编号，按主题归类，不按提出时间排列。需求、架构、工作流和技术文档只引用 D 编号，不重复定义决策内容。
 
 **状态说明**
 
@@ -475,7 +475,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-30
 - **`task.set-state`**：参数 `state` 必填，取值 `TODO`、`DOING`、`WAITING`、`DONE`、`CANCELLED`；`PROJ` 由 `task.convert-project` 处理。必要前提 `preconditions.expectedState` 必填并等于当前任务 TODO 状态，目标 `KIND` 必须为 `task`；当前状态与目标相同返回 `already-done`，状态非法、缺失前提或前提不符返回 `precondition-mismatch`。比较范围为 `title`、`kind`、`todoKeyword`；修改仅替换标题中的 TODO 关键字，保留优先级、标签、规划行、属性、正文与子树结构。
-- **`task.convert-project`**：无参数；必要前提 `preconditions.expectedState` 必填并匹配当前状态，`KIND` 必须为 `task`（已为 `project` 返回 `already-done`，其他类型拒绝）。存在正式任务祖先（D53）或正式项目后代时拒绝并保留原文。比较范围为 `title`、`kind`、`todoKeyword`；修改将 TODO 状态替换为 `PROJ`、将 `KIND` 属性改为 `project` 并移除 `NEXT` 属性行，保留原 Org ID、优先级、规划、历史与正文；`AVAILABLE_FROM` 等不再适用属性的清理方式仍待开放问题确认，本操作暂不删除。
+- **`task.convert-project`**：无参数；必要前提 `preconditions.expectedState` 必填并匹配当前状态，`KIND` 必须为 `task`（已为 `project` 返回 `already-done`，其他类型拒绝）。存在正式任务祖先（D53）或正式项目后代时拒绝并保留原文。比较范围为 `title`、`kind`、`todoKeyword`；修改将 TODO 状态替换为 `PROJ`、将 `KIND` 属性改为 `project` 并移除 `NEXT` 属性行，保留原 Org ID、优先级、规划、历史与正文；`AVAILABLE_FROM` 等不再适用属性的清理方式由 D135 补充定案为与 `NEXT` 一并移除。
 - **`node.promote`**：参数 `kind` 必填，取值 `task` 或 `project`；必要前提 `preconditions.expectedState` 必填并匹配当前 Org 状态；目标候选 `KIND` 必须为空且必须已有稳定 Org ID（当前目标绑定基于 Org ID，缺少 ID 的候选补写与 ID 生成格式仍待 D44、D46 开放问题确认）。已有相同 `KIND` 返回 `already-done`，已有其他 `KIND` 或候选状态与 `kind` 不符返回 `precondition-mismatch`。比较范围为 `title`、`kind`、`todoKeyword`；修改在已有空 `KIND` 属性行替换值、在已有属性抽屉追加 `:KIND:`，或（兼容无属性抽屉情况）在标题/规划行后插入属性抽屉，不修改原 Org ID 与其他属性。
 - **公共约束**：三个操作沿用 D128 的只读 `Check`/`Compare`/`Plan`、D131 的必要前提与源码保留编辑规则；新操作按同一契约逐个补充，缺失前提一律拒绝且不写入。
 - **相关**：D42、D46、D50、D53–D55、D88、D90、D128、D131、D133。
@@ -486,12 +486,67 @@
 - **状态**：生效 · **确认日期**：2026-12-30
 - **关系查询 `memo/query/relations`**：`orgId` 必填，可选 `relation` 与 `direction`（`incoming`、`outgoing`、`both`，默认 `both`）；返回 `{items, coverage}`。仅统计已注册的 `memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for` 且目标来源为 `id:` 的链接，普通 `id:` 引用与未注册 `memo-` 类型不计入；条目包含方向、关系类型、来源节点位置、目标 Org ID、解析到的目标节点以及 `ok`/`missing`/`ambiguous` 状态、原始链接与字节范围。
 - **搜索 `memo/query/search`**：`query` 必填，可选 `kind`、`tag`、`limit`（默认 50）；返回 `{items, coverage}`。按大小写不敏感子串匹配标题、直接正文、属性、标签与链接，返回命中节点、命中字段与 UTF-8 安全片段；正文取自 Saved 文件字节，不搜索未保存编辑。中文分词索引、相关性排序与性能仍按 T3 待验证。
-- **日记查询 `memo/query/journals`**：可选 `date`、`from`、`to`、`tag`；返回 `KIND: journal` 节点、文件与归类日期（当前使用候选 `CREATED` 属性，日期字段名与时区仍待开放问题确认），按日期/时间与文件/节点稳定排序。
+- **日记查询 `memo/query/journals`**：可选 `date`、`from`、`to`、`tag`；返回 `KIND: journal` 节点、文件与归类日期（D136 定案：优先 `DATE`，兼容回退 `CREATED`），按日期/时间与文件/节点稳定排序。
 - **内容接口 `memo/query/record`**：`realPath` 与 `orgId` 必填，按 Saved 文件解析节点并返回 Direct/Record/Subtree 字节范围、Record 文本片段与排除的独立记录列表（D56–D58、D67）；节点不存在或 Org ID 重复时报错。
 - **节点列表 `memo/query/nodes`**：`kind` 必填，可选 `tag`、`limit`（默认 100），返回 `{kind, items: [{node, file}], coverage}`。
 - **会话读取与结论**：`memo/session/list`、`memo/session/load`、`memo/session/conclude` 作为 D76/D129 候选存储的读取与人工结论写入接口：结论使用预期版本，版本冲突返回正常结果 `{saved: false, reason: "version-conflict"}`；具体消息与元数据字段仍待 A1 确认。
 - **公共约定**：以上查询沿用 D130 的正常 `result` 返回与覆盖状态字段；参数结构错误使用 `-32602`。
 - **相关**：D40、D56–D60、D62–D67、D76、D85、D95、D126、D129、D130、D132。
+
+<a id="d134"></a>
+### D134 · 无 Org ID 候选的 ID 生成与转正目标
+
+- **状态**：生效 · **确认日期**：2026-12-30
+- **统一格式**：节点 ID 统一使用 RFC 4122 UUID 文本格式。Emacs 本地创建继续使用 `org-id-new`；Go 侧为缺少 ID 的候选节点生成同格式 UUID（版本 4），写入前检查当前文档已有 Org ID 与完成事件 ID 不冲突，冲突时重新生成。
+- **临时目标**：`node.promote` 允许候选通过 `target.nodeSeq` 定位（仅限该候选缺少 Org ID 的情形）；`nodeSeq` 只在绑定文档版本内有效，属于临时身份。其他操作仍要求稳定 `orgId`。
+- **转正编辑**：缺 ID 候选在同一源码保留计划中写入 `:ID: <uuid>` 与 `:KIND:`：已有空属性行则替换，已有属性抽屉则追加，已有空抽屉则插入属性行，无抽屉则在规划行后创建抽屉；保留标题、规划行、其他属性与正文。比较仍使用 `title`、`kind`、`todoKeyword`，按同一 `nodeSeq`/文档版本比较；`NodeSeq` 目标如结构变化导致目标不再可对应时按不可比较处理。
+- **示例**：`* TODO 候选`（无属性）转正为 task → 写入 `:PROPERTIES:`、`:ID: <uuid>`、`:KIND: task`、`:END:`，正文不变。
+- **反例**：旧方案要求用户先手工补 ID 再转正；D134 起由系统在转正计划内生成并一次确认写入。
+- **相关**：D44、D46、D50、D55、D128、D130、D132、D138。
+
+<a id="d135"></a>
+### D135 · 任务转项目时移除不再适用属性
+
+- **状态**：生效 · **确认日期**：2026-12-30（补充 D54、修订 D132 中“暂不删除 `AVAILABLE_FROM`”的过渡说明）
+- **规则**：`task.convert-project` 原地移除整行 `NEXT` 与 `AVAILABLE_FROM` 属性（含行尾换行符），保留其他属性与源码其余部分；重复转换仍按 `already-done` 处理。
+- **理由**：`NEXT` 与 `AVAILABLE_FROM` 只属于任务状态流；项目不参与这些语义，保留会造成无效属性或误导查询。
+- **相关**：D53–D55、D88、D132。
+
+<a id="d136"></a>
+### D136 · 工作日志与日记的日期字段规则
+
+- **状态**：生效 · **确认日期**：2026-12-30（关闭 D69 的字段/时间规则部分）
+- **工作日志**：字段为可选 `TARGET_ID`（归属任务/项目 Org ID）、`OCCURRED`（发生时间，决定时间线归类日期）与 `CREATED`（实际创建时间）；新建命令同时写入两者，支持补记指定 `OCCURRED`。时间使用 Org 时间戳语法（`<...>`/`[...]`），允许仅日期；不做时区换算，按时间戳中的日期/时间字段作为本地日历墙上时间归类；同一日期内按时间、文件真实路径、节点序号稳定排序。创建时未指定补记时间的，`OCCURRED` 取当前时间。
+- **个人日记**：`DATE` 为归属日期（支持补写旧日记），`CREATED` 为实际创建时间；本地创建同时写入两者。日记查询优先使用 `DATE`（`source: "date"`），缺失时兼容回退到 `CREATED`（`source: "created"`）以读取旧记录。
+- **判断**：继续使用 `CREATED` 作为创建时间字段。
+- **迁移**：旧工作日志/日记的导入策略仍未决定（见开放问题，D139 仅确定新格式不自动迁移旧结构）。
+- **相关**：D04、D06、D56–D60、D69–D75、D133。
+
+<a id="d137"></a>
+### D137 · AI 授权边界（A1–A3）
+
+- **状态**：生效 · **确认日期**：2026-12-30
+- **A1 记录粒度**：首版完整 AI 记录只包含用户可见往来：用户输入、原始回复文本、按顺序的材料引用与不可变材料快照、独立版本化人工结论；不保存底层模型请求/响应、隐藏提示词、模型名、token 计数或供应商请求 ID。历史上下文还原以已记录的材料快照与可见往来为准。
+- **A2 检索与外发**：仅允许用户显式选材；Agent 不能主动查询全库、不能自动发送任何内容到远程模型或向量服务；材料外发前保持人工选择。若未来开放自动检索/外发，需单独决策修订。
+- **A3 写入与命令**：所有 AI 提议的文件修改必须先生成预览并由用户确认；系统命令执行默认关闭，不授予 AI 任何命令执行权限。独立写安全仍遵循 D87–D115。
+- **相关**：D76、D129、D133、`internal/app/ai.go`、`internal/storage/session`。
+
+<a id="d138"></a>
+### D138 · 任务依赖、场景、完成事件与归档语义
+
+- **状态**：生效 · **确认日期**：2026-12-30
+- **取消的前置任务**：前置任务状态为 `CANCELLED` 时解除依赖，不作为阻塞或有效前置任务展示；后续依赖查询按此过滤。
+- **`CONTEXTS` 匹配**：默认任一匹配（OR）；查询接口可显式指定全部匹配（AND）。未指定时按 OR 处理。
+- **完成事件身份**：每个完成事件生成稳定 occurrence ID（UUID）。`task.complete` 以及 `task.set-state` 切换到 `DONE` 时，在节点 `:LOGBOOK:` 中追加 `- State "DONE" from "<原状态>" [<Org 时间戳>] :MEMO_COMPLETION_ID: <uuid>`（无抽屉时创建），解析器提取该 ID，时间线完成事件以 `occurrenceId`/`key` 返回并用于去重。旧记录没有该 ID 时继续按既有状态历史/`CLOSED` 回退键派生稳定键；回退事件不写回源文件。
+- **归档过滤**：带 `:ARCHIVE:` 标签的节点及其后代视为归档节点，默认从活动任务、项目、候选视图与活动完成时间线中排除；数据集、搜索、节点列表、记录内容与历史查询仍可见，不重写源文件。
+- **相关**：D11–D13、D22–D24、D42、D48、D51、D56–D58、D67、D72–D75、D132、D133。
+
+<a id="d139"></a>
+### D139 · 旧 Org 文件迁移策略
+
+- **状态**：生效 · **确认日期**：2026-12-30
+- **首版策略**：不自动迁移存量 Org 文件。索引只把已携带新约定 `ID`/`KIND` 等结构的记录纳入对应领域视图；旧格式内容按普通节点保留。后续如需批量补写 ID/`KIND` 或格式转换，另行提供显式迁移工具与决策，不在启动或后台扫描中隐式改写源文件。
+- **相关**：D42、D46、D126、D134、D136。
 
 ## 3. 信息模型、身份与内容范围
 

@@ -80,6 +80,7 @@ var sqliteSchema = []string{
 		node_id INTEGER NOT NULL,
 		seq INTEGER NOT NULL,
 		type TEXT NOT NULL,
+		occurrence_id TEXT NOT NULL DEFAULT '',
 		target_state TEXT NOT NULL,
 		from_state TEXT NOT NULL,
 		ts_raw TEXT NOT NULL,
@@ -144,6 +145,11 @@ func NewSQLiteStore(ctx context.Context, dsn string) (*SQLiteStore, error) {
 			return nil, fmt.Errorf("init schema: %w", err)
 		}
 	}
+	// Additive migration for existing prototype databases.
+	if err := ensureLogEventColumns(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// The index is rebuildable derived data; NORMAL synchronous reduces fsync
 	// cost for per-file commits while keeping crash consistency (D129).
 	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL`); err != nil {
@@ -155,6 +161,38 @@ func NewSQLiteStore(ctx context.Context, dsn string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("set pragma: %w", err)
 	}
 	return &SQLiteStore{db: db}, nil
+}
+
+func ensureLogEventColumns(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(log_events)`)
+	if err != nil {
+		return fmt.Errorf("inspect log_events schema: %w", err)
+	}
+	hasOccurrence := false
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("inspect log_events column: %w", err)
+		}
+		if name == "occurrence_id" {
+			hasOccurrence = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if !hasOccurrence {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE log_events ADD COLUMN occurrence_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("migrate log_events occurrence_id: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *SQLiteStore) ApplyFile(ctx context.Context, data IndexedFile) (model.File, error) {
@@ -310,12 +348,12 @@ func insertLogEvent(ctx context.Context, tx *sql.Tx, nodeID int64, ev model.LogE
 		end = *ev.EndTimestamp
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO log_events
-		(node_id, seq, type, target_state, from_state,
+		(node_id, seq, type, occurrence_id, target_state, from_state,
 		 ts_raw, ts_active, ts_year, ts_month, ts_day, ts_has_time, ts_hour, ts_minute, ts_has_end_time, ts_end_hour, ts_end_minute,
 		 has_end_ts, end_ts_raw, end_ts_active, end_ts_year, end_ts_month, end_ts_day, end_ts_has_time, end_ts_hour, end_ts_minute,
 		 duration, raw, range_start, range_end)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		nodeID, ev.Seq, ev.Type, ev.TargetState, ev.FromState,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		nodeID, ev.Seq, ev.Type, ev.OccurrenceID, ev.TargetState, ev.FromState,
 		ts.Raw, boolInt(ts.Active), ts.Year, ts.Month, ts.Day, boolInt(ts.HasTime), ts.Hour, ts.Minute, boolInt(ts.HasEndTime), ts.EndHour, ts.EndMinute,
 		hasEnd, end.Raw, boolInt(end.Active), end.Year, end.Month, end.Day, boolInt(end.HasTime), end.Hour, end.Minute,
 		ev.Duration, ev.Raw, ev.Range.Start, ev.Range.End)
@@ -578,7 +616,7 @@ func (s *SQLiteStore) attachNodeDetails(ctx context.Context, nodes []model.Node)
 		return err
 	}
 	// Log events
-	rows, err = s.db.QueryContext(ctx, `SELECT node_id, seq, type, target_state, from_state,
+	rows, err = s.db.QueryContext(ctx, `SELECT node_id, seq, type, occurrence_id, target_state, from_state,
 		ts_raw, ts_active, ts_year, ts_month, ts_day, ts_has_time, ts_hour, ts_minute, ts_has_end_time, ts_end_hour, ts_end_minute,
 		has_end_ts, end_ts_raw, end_ts_active, end_ts_year, end_ts_month, end_ts_day, end_ts_has_time, end_ts_hour, end_ts_minute,
 		duration, raw, range_start, range_end
@@ -593,7 +631,7 @@ func (s *SQLiteStore) attachNodeDetails(ctx context.Context, nodes []model.Node)
 		var ts, end model.Timestamp
 		var tsActive, tsHasTime, tsHasEndTime int
 		var hasEndTS, endActive, endHasTime int
-		if err := rows.Scan(&id, &ev.Seq, &ev.Type, &ev.TargetState, &ev.FromState,
+		if err := rows.Scan(&id, &ev.Seq, &ev.Type, &ev.OccurrenceID, &ev.TargetState, &ev.FromState,
 			&ts.Raw, &tsActive, &ts.Year, &ts.Month, &ts.Day, &tsHasTime, &ts.Hour, &ts.Minute, &tsHasEndTime, &ts.EndHour, &ts.EndMinute,
 			&hasEndTS, &end.Raw, &endActive, &end.Year, &end.Month, &end.Day, &endHasTime, &end.Hour, &end.Minute,
 			&ev.Duration, &ev.Raw, &ev.Range.Start, &ev.Range.End); err != nil {

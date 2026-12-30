@@ -38,7 +38,7 @@ const docV1 = `* P1
 :END:
 SCHEDULED: <2026-12-23 Wed> DEADLINE: <2026-12-25 Fri 18:00>
 :LOGBOOK:
-- State "DONE" from "TODO" [2026-12-20 Sun 16:30]
+- State "DONE" from "TODO" [2026-12-20 Sun 16:30] :MEMO_COMPLETION_ID: occ-1
 CLOCK: [2026-12-20 Sun 14:00]--[2026-12-20 Sun 15:00] =>  1:00
 :END:
 正文 [[memo-material-for:id:q-1][问题一]] 和 [[id:x][X]]
@@ -94,6 +94,9 @@ func TestApplyReplaceStaleDelete(t *testing.T) {
 		}
 		if len(taskNode.LogEvents) != 2 || taskNode.LogEvents[1].Duration != "1:00" || taskNode.LogEvents[1].EndTimestamp == nil {
 			t.Fatalf("log events = %+v", taskNode.LogEvents)
+		}
+		if taskNode.LogEvents[0].OccurrenceID != "occ-1" {
+			t.Fatalf("occurrence id = %+v", taskNode.LogEvents[0])
 		}
 		if len(taskNode.Properties) != 2 || taskNode.Kind != "task" || taskNode.OrgID != "t1" {
 			t.Fatalf("properties = %+v", taskNode.Properties)

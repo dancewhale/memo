@@ -37,14 +37,15 @@ func convertDocument(accessPath, realPath string, doc *org.Document) IndexedFile
 		}
 		for _, ev := range n.LogEvents {
 			mev := model.LogEvent{
-				Seq:         ev.Seq,
-				Type:        ev.Type,
-				TargetState: ev.TargetState,
-				FromState:   ev.FromState,
-				Timestamp:   convertTimestamp(ev.Timestamp),
-				Duration:    ev.Duration,
-				Raw:         ev.Raw,
-				Range:       model.ByteRange{Start: ev.Range.Start, End: ev.Range.End},
+				Seq:          ev.Seq,
+				Type:         ev.Type,
+				OccurrenceID: ev.OccurrenceID,
+				TargetState:  ev.TargetState,
+				FromState:    ev.FromState,
+				Timestamp:    convertTimestamp(ev.Timestamp),
+				Duration:     ev.Duration,
+				Raw:          ev.Raw,
+				Range:        model.ByteRange{Start: ev.Range.Start, End: ev.Range.End},
 			}
 			if ev.EndTimestamp != nil {
 				t := convertTimestamp(*ev.EndTimestamp)

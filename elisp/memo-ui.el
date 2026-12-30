@@ -315,7 +315,7 @@
       (and key (gethash key memo-ui--candidates)))))
 
 (defun memo-ui-promote-candidate ()
-  "Promote the candidate at point (requires an existing Org ID)."
+  "Promote the candidate at point; IDs are generated when missing (D134)."
   (interactive)
   (let* ((info (memo-ui--candidate-at-point))
          (entry (and info (plist-get info :entry)))
@@ -323,21 +323,25 @@
          (node (and entry (plist-get entry :node)))
          (file (and entry (plist-get entry :file)))
          (id (and node (plist-get node :orgId)))
+         (seq (and node (plist-get node :seq)))
          (state (and node (plist-get node :todoKeyword))))
     (unless entry (user-error "No candidate on this line"))
-    (unless (and id (not (string-empty-p id)))
-      (user-error "Candidate has no Org ID; ID generation format is not decided yet"))
-    (let* ((bind (list :operation "node.promote"
-                       :target (list :kind "node" :orgId id)
-                       :realPath (plist-get file :realPath)
-                       :accessPath (plist-get file :accessPath)
-                       :readMode "saved"
-                       :savedHash (plist-get file :contentHash)
-                       :params (list :kind want)
-                       :preconditions (list :expectedState state)))
-           (res (memo-ui--send-bind bind)))
-      (memo-ui--refresh-candidates (get-buffer memo-ui-candidates-buffer))
-      res)))
+    (let ((target (if (and id (not (string-empty-p id)))
+                      (list :kind "node" :orgId id)
+                    (unless (integerp seq)
+                      (user-error "Candidate has neither Org ID nor node sequence"))
+                    (list :kind "node" :nodeSeq seq))))
+      (let* ((bind (list :operation "node.promote"
+                         :target target
+                         :realPath (plist-get file :realPath)
+                         :accessPath (plist-get file :accessPath)
+                         :readMode "saved"
+                         :savedHash (plist-get file :contentHash)
+                         :params (list :kind want)
+                         :preconditions (list :expectedState state)))
+             (res (memo-ui--send-bind bind)))
+        (memo-ui--refresh-candidates (get-buffer memo-ui-candidates-buffer))
+        res))))
 
 (defun memo-ui-refresh ()
   "Refresh the current Memo UI buffer."
@@ -779,17 +783,21 @@ STATE defaults to TODO."
 
 ;;; Journal creation and view
 
-(defun memo-ui-add-journal (title &optional body)
+(defun memo-ui-add-journal (title &optional body date)
   "Append a new personal journal heading to the current Org file (prototype).
-Uses generated Org ID, KIND journal and candidate CREATED timestamp."
+Uses generated Org ID, KIND journal, DATE (归属日, defaults to now) and
+CREATED timestamp (D136)."
   (interactive (list (read-string "Journal title: ")
-                     (read-string "Body (optional): ")))
+                     (read-string "Body (optional): ")
+                     (read-string "Date (Org timestamp or YYYY-MM-DD, empty=now): ")))
   (unless (and (stringp title) (not (string-empty-p title)))
     (user-error "Title is required"))
-  (memo-ui--append-property-node
-   title "journal"
-   (list (cons "CREATED" (memo-ui--org-timestamp-now)))
-   body))
+  (let* ((ts (memo-ui--org-timestamp-now))
+         (day (memo-ui--normalize-occurred date ts)))
+    (memo-ui--append-property-node
+     title "journal"
+     (list (cons "DATE" day) (cons "CREATED" ts))
+     body)))
 
 (define-derived-mode memo-ui-journals-mode special-mode "Memo-Journals"
   "Major mode for the Memo journals view.")

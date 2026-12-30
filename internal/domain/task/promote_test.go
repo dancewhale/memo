@@ -201,3 +201,97 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestPromoteMissingIDGeneratesUUIDAndDrawer(t *testing.T) {
+	content := "* TODO 无 ID 候选\nSCHEDULED: <2026-12-23 Wed>\n正文\n"
+	doc, err := org.Parse("work.org", []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := 0
+	params, _ := json.Marshal(map[string]string{"kind": "task"})
+	pre, _ := json.Marshal(map[string]string{"expectedState": "TODO"})
+	req := op.Request{
+		Target:        op.Target{Kind: "node", NodeSeq: &seq},
+		Params:        params,
+		Preconditions: pre,
+	}
+	if r := promoteCheck(t, doc, req); r.Status != op.CheckOK {
+		t.Fatalf("check missing id = %+v", r)
+	}
+	plan, err := (PromoteOperation{}).Plan(doc, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Edits) != 1 {
+		t.Fatalf("edits = %+v", plan.Edits)
+	}
+	e := plan.Edits[0]
+	got := applyToString(content, []struct {
+		start, end int
+		repl       string
+	}{{e.StartByte, e.EndByte, string(e.Replacement)}})
+	doc2, err := org.Parse("work.org", []byte(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := doc2.Nodes[0]
+	if node.Kind != "task" || node.OrgID == "" || !contains(got, ":KIND: task") ||
+		!contains(got, "SCHEDULED: <2026-12-23 Wed>") || !contains(got, "正文") {
+		t.Fatalf("promoted missing-id node = %+v\n%s", node, got)
+	}
+	if !contains(got, ":ID: "+node.OrgID) {
+		t.Fatalf("missing generated ID property:\n%s", got)
+	}
+	// UUID shape: 8-4-4-4-12 hex.
+	if len(node.OrgID) != 36 || node.OrgID[8] != '-' || node.OrgID[13] != '-' || node.OrgID[18] != '-' || node.OrgID[23] != '-' {
+		t.Fatalf("generated ID is not UUID: %q", node.OrgID)
+	}
+}
+
+func TestPromoteMissingIDExistingEmptyProperties(t *testing.T) {
+	content := "* TODO 候选\n:PROPERTIES:\n:ID:\n:END:\n正文\n"
+	doc, err := org.Parse("work.org", []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := 0
+	params, _ := json.Marshal(map[string]string{"kind": "project"})
+	pre, _ := json.Marshal(map[string]string{"expectedState": "TODO"})
+	req := op.Request{Target: op.Target{Kind: "node", NodeSeq: &seq}, Params: params, Preconditions: pre}
+	// TODO state is invalid for project candidate; use a PROJ fixture instead.
+	if r := promoteCheck(t, doc, req); r.Status != op.CheckPreconditionMismatch {
+		t.Fatalf("project on TODO should reject: %+v", r)
+	}
+	content = "* PROJ 候选\n:PROPERTIES:\n:ID:\n:END:\n正文\n"
+	doc, _ = org.Parse("work.org", []byte(content))
+	params, _ = json.Marshal(map[string]string{"kind": "project"})
+	pre, _ = json.Marshal(map[string]string{"expectedState": "PROJ"})
+	req = op.Request{Target: op.Target{Kind: "node", NodeSeq: &seq}, Params: params, Preconditions: pre}
+	if r := promoteCheck(t, doc, req); r.Status != op.CheckOK {
+		t.Fatalf("check = %+v", r)
+	}
+	plan, err := (PromoteOperation{}).Plan(doc, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var es []struct {
+		start, end int
+		repl       string
+	}
+	for _, e := range plan.Edits {
+		es = append(es, struct {
+			start, end int
+			repl       string
+		}{e.StartByte, e.EndByte, string(e.Replacement)})
+	}
+	got := applyToString(content, es)
+	doc2, err := org.Parse("work.org", []byte(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := doc2.Nodes[0]
+	if node.Kind != "project" || node.OrgID == "" || !contains(got, ":KIND: project") || !contains(got, "正文") {
+		t.Fatalf("node = %+v content:\n%s", node, got)
+	}
+}

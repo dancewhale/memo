@@ -460,7 +460,7 @@ func mapApplyError(bind Bind, err error, basis *ReadBasis) Result {
 }
 
 func targetContent(doc *org.Document, target op.Target) string {
-	node, st := op.FindUniqueNode(doc, target.OrgID)
+	node, st := op.FindNode(doc, target)
 	if st != op.CheckOK || doc == nil {
 		return ""
 	}

@@ -50,6 +50,8 @@ SCHEDULED: <2026-12-23 Wed> DEADLINE: <2026-12-25 Fri 18:00>
 :ID: cand-proj-1
 :END:
 候选项目正文
+** TODO 无ID候选
+无ID正文
 ** DOING 第三个任务
 :PROPERTIES:
 :ID: task-3

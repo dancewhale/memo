@@ -78,14 +78,15 @@ type WorklogEntry struct {
 
 // CompletionEvent is one derived task completion event (D73–D75).
 type CompletionEvent struct {
-	Key       string          `json:"key"`
-	TaskOrgID string          `json:"taskOrgId,omitempty"`
-	Node      model.Node      `json:"node"`
-	File      model.File      `json:"file"`
-	Timestamp model.Timestamp `json:"timestamp"`
-	Date      DateInfo        `json:"date"`
-	EventSeq  int             `json:"eventSeq"`
-	Synthetic bool            `json:"synthetic"`
+	Key          string          `json:"key"`
+	OccurrenceID string          `json:"occurrenceId,omitempty"`
+	TaskOrgID    string          `json:"taskOrgId,omitempty"`
+	Node         model.Node      `json:"node"`
+	File         model.File      `json:"file"`
+	Timestamp    model.Timestamp `json:"timestamp"`
+	Date         DateInfo        `json:"date"`
+	EventSeq     int             `json:"eventSeq"`
+	Synthetic    bool            `json:"synthetic"`
 }
 
 // Entry is one timeline item: a worklog or a completion event.
@@ -221,15 +222,19 @@ func deriveCompletions(taskIdx *task.Index) []CompletionEvent {
 			}
 			hasDoneHistory = true
 			key := completionKey(t.Node, ev.Timestamp.Raw, ev.Seq, false)
+			if ev.OccurrenceID != "" {
+				key = ev.OccurrenceID
+			}
 			events = append(events, CompletionEvent{
-				Key:       key,
-				TaskOrgID: t.Node.OrgID,
-				Node:      t.Node,
-				File:      t.File,
-				Timestamp: ev.Timestamp,
-				Date:      dateFromModel(ev.Timestamp, "state-history"),
-				EventSeq:  ev.Seq,
-				Synthetic: false,
+				Key:          key,
+				OccurrenceID: key,
+				TaskOrgID:    t.Node.OrgID,
+				Node:         t.Node,
+				File:         t.File,
+				Timestamp:    ev.Timestamp,
+				Date:         dateFromModel(ev.Timestamp, "state-history"),
+				EventSeq:     ev.Seq,
+				Synthetic:    false,
 			})
 		}
 		if hasDoneHistory {
@@ -257,14 +262,15 @@ func deriveCompletions(taskIdx *task.Index) []CompletionEvent {
 		ts.HasEndTime = false
 		key := completionKey(t.Node, fmt.Sprintf("closed:%04d-%02d-%02d", ts.Year, ts.Month, ts.Day), -1, true)
 		events = append(events, CompletionEvent{
-			Key:       key,
-			TaskOrgID: t.Node.OrgID,
-			Node:      t.Node,
-			File:      t.File,
-			Timestamp: ts,
-			Date:      dateFromModel(ts, "closed-fallback"),
-			EventSeq:  -1,
-			Synthetic: true,
+			Key:          key,
+			OccurrenceID: key,
+			TaskOrgID:    t.Node.OrgID,
+			Node:         t.Node,
+			File:         t.File,
+			Timestamp:    ts,
+			Date:         dateFromModel(ts, "closed-fallback"),
+			EventSeq:     -1,
+			Synthetic:    true,
 		})
 	}
 	sort.Slice(events, func(i, j int) bool {

@@ -61,7 +61,7 @@ SCHEDULED: <2026-12-23 Wed>
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Edits) != 3 {
+	if len(plan.Edits) != 4 {
 		t.Fatalf("edits = %+v", plan.Edits)
 	}
 	var es []struct {
@@ -89,8 +89,8 @@ SCHEDULED: <2026-12-23 Wed>
 	if contains(got, "NEXT") {
 		t.Fatalf("NEXT not removed:\n%s", got)
 	}
-	if !contains(got, "AVAILABLE_FROM") {
-		t.Fatalf("AVAILABLE_FROM unexpectedly removed:\n%s", got)
+	if contains(got, "AVAILABLE_FROM") {
+		t.Fatalf("AVAILABLE_FROM not removed:\n%s", got)
 	}
 	doc2, err := org.Parse("work.org", []byte(got))
 	if err != nil {

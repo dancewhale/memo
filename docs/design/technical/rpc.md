@@ -199,14 +199,14 @@ LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D
 |---|---|---|
 | `memo/query/outline` | 无 | `{outline, coverage}`，大纲节点包含 `node`、`file`、`children` |
 | `memo/query/tasks` | 无 | `{tasks, taskCandidates, projects, projectCandidates, projectTrees, diagnostics, coverage}` |
-| `memo/query/timeline` | 可选 `date`、`from`、`to`、`projectOrgId`、`taskOrgId`、`tag` | `{entries, coverage}`，条目 `kind` 为 `worklog` 或 `completion` |
+| `memo/query/timeline` | 可选 `date`、`from`、`to`、`projectOrgId`、`taskOrgId`、`tag` | `{entries, coverage}`，条目 `kind` 为 `worklog` 或 `completion`；完成事件含 `occurrenceId`（D138） |
 | `memo/query/coverage` | 可选 `scope`（Org 真实路径或 `record:domain/id` 数组） | `{coverage}` |
 
 覆盖状态取值为 `complete`、`partial`、`rebuilding`、`not_ready`，问题来源包含状态与原因。索引未就绪或重建中仍返回正常结果和对应覆盖状态。日期筛选使用 YYYY-MM-DD 闭区间；无日期过滤时包含日期未知条目，有日期过滤时排除。
 
 ### 修改与差异
 
-- `memo/modify`：参数为 D128 绑定结构；返回 D128 结果（`category`、`reason`、`persistence`、`confirmation`、`readBasis`）。绑定字段：`operation`、`target{kind,orgId}`、`realPath`、`accessPath?`、`readMode`（`saved`/`live`）、`savedHash?`、`session?{session,version}`、`params?`、`preconditions?`、`confirm?`、`basisHash?`。
+- `memo/modify`：参数为 D128 绑定结构；返回 D128 结果（`category`、`reason`、`persistence`、`confirmation`、`readBasis`）。绑定字段：`operation`、`target{kind,orgId?,nodeSeq?}`、`realPath`、`accessPath?`、`readMode`（`saved`/`live`）、`savedHash?`、`session?{session,version}`、`params?`、`preconditions?`、`confirm?`、`basisHash?`。
 - `memo/modifyBatch`：参数 `{items:[Bind]}`，返回 `{items:[Result], documents:[DocumentReport]}`；文档报告字段为 `realPath`、`status`（`persisted`/`buffer-only`/`save-failed`/`failed`/`rejected`/`not-modified`）、`reason?`、`appliedItems`。
 - `memo/diff`：参数 `realPath`、`originalHash`、`confirmHash`，返回 `originalAvailable`、`confirmAvailable`、`currentChanged`、`currentHash`、`reason`、`diff`、`confirmContent`；不可用时用 `confirm-unavailable` 或 `original-unavailable`。
 
@@ -217,15 +217,15 @@ LSP 端点使用独立 Unix 套接字并由 Eglot 连接已有 Go 服务，见 D
 - `task.complete`：无参数；必要前提 `preconditions.expectedState` 必填并等于当前任务 TODO 状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅将 TODO 关键字替换为 `DONE`。
 - `relation.add`：参数 `relation`（`memo-material-for`、`memo-supports`、`memo-counters`、`memo-judgment-for`）、`targetOrgId`、可选 `description`（不含方括号）；同关系同来源同目标已存在时 `duplicate`；比较 `title`、`kind`；在直接正文末尾追加关系链接并补齐换行。
 - `task.set-state`（D132）：参数 `state` 为 `TODO`/`DOING`/`WAITING`/`DONE`/`CANCELLED`；必要前提 `preconditions.expectedState` 必填且匹配当前状态，`KIND` 必须为 `task`；比较 `title`、`kind`、`todoKeyword`；仅替换 TODO 关键字，目标状态与当前相同返回 `already-done`。
-- `node.promote`（D132）：参数 `kind`（`task`/`project`）；必要前提 `preconditions.expectedState` 必填且匹配当前状态，候选具有已有 Org ID 且 `KIND` 为空；比较 `title`、`kind`、`todoKeyword`；在属性抽屉写入或补充 `KIND`（无 ID 候选的补写待 ID 格式确认）。
+- `node.promote`（D132、D134）：参数 `kind`（`task`/`project`）；必要前提 `preconditions.expectedState` 必填且匹配当前状态，候选 `KIND` 为空；目标用已有 `orgId`，缺 ID 候选可用绑定版本内的临时 `nodeSeq`；比较 `title`、`kind`、`todoKeyword`；在同一计划中写入 `KIND`，缺 ID 时生成 UUID 并补写 `:ID:` 属性。
 - `memo/index/sync` / `memo/index/rebuild`（原型，字段待正式确认）：触发当前配置 Org 根与原始记录域的按需同步或全量重建，返回 `{started, reason?, coverage}`；重建进行中返回 `started: false, reason: "rebuild-in-progress"`。
 - `memo/session/list` / `memo/session/load` / `memo/session/conclude`（D133，字段待 A1 确认）：列出原始会话记录、读取 JSONL 条目与人工结论、保存带预期版本的人工结论（版本冲突返回 `saved: false, reason: version-conflict`）。
 - `memo/query/nodes`（D133）：参数 `kind` 必填，可选 `tag`、`limit`（默认 100）；返回 `{kind, items:[{node, file}], coverage}`。
 - `memo/query/record`（D133）：参数 `realPath`、`orgId`；按 Saved 文件解析并返回节点 Direct/Record/Subtree 字节范围、Record 文本片段与排除的独立记录列表（D56–D58、D67）。
-- `memo/query/journals`（D133）：可选参数 `date`、`from`、`to`、`tag`；返回 `{items, coverage}`，条目为 `KIND: journal` 节点及其文件与候选 `CREATED` 归类日期，按日期/时间排序。
+- `memo/query/journals`（D133、D136）：可选参数 `date`、`from`、`to`、`tag`；返回 `{items, coverage}`，条目为 `KIND: journal` 节点及其文件与归类日期（优先 `DATE`，缺失回退 `CREATED`），按日期/时间排序。
 - `memo/query/search`（D133）：参数 `query` 必填，可选 `kind`、`tag`、`limit`（默认 50）；返回 `{items, coverage}`，按标题/直接正文/属性/标签/链接做大小写不敏感子串匹配并返回命中字段与正文片段；正文取自 Saved 文件字节（不搜索未保存编辑），中文分词索引与性能仍按 T3 待验证。
 - `memo/query/relations`（D133）：参数 `orgId` 必填，可选 `relation` 与 `direction`（`incoming`/`outgoing`/`both`，默认 `both`）；返回 `{items, coverage}`，条目含方向、已注册 `memo-*` 关系类型、来源节点位置、目标 Org ID、解析到的目标节点与 `ok`/`missing`/`ambiguous` 状态。普通 `id:` 链接与未注册 `memo-` 类型不计入（D61–D63）。
-- `task.convert-project`（D132）：无参数；必要前提 `preconditions.expectedState` 必填且匹配当前任务状态，`KIND` 为 `task`，无正式任务祖先（D53）且无项目后代；比较 `title`、`kind`、`todoKeyword`；原地将 `KIND` 改为 `project`、TODO 状态改为 `PROJ` 并移除 `NEXT` 属性，`AVAILABLE_FROM` 清理方式仍待开放问题确认。
+- `task.convert-project`（D132、D135）：无参数；必要前提 `preconditions.expectedState` 必填且匹配当前任务状态，`KIND` 为 `task`，无正式任务祖先（D53）且无项目后代；比较 `title`、`kind`、`todoKeyword`；原地将 `KIND` 改为 `project`、TODO 状态改为 `PROJ` 并移除 `NEXT` 与 `AVAILABLE_FROM` 整行属性。
 
 验收见 [业务 RPC 与首批操作字段验收（D130、D131）](interaction.md#业务-rpc-与首批操作字段验收d130d131原型已实现)。
 

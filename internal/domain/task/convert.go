@@ -12,7 +12,8 @@ import (
 )
 
 // ConvertToProjectOpID converts a formal task in place to a formal project
-// (D53, D54, D55): KIND task -> project, TODO state -> PROJ, clear NEXT.
+// (D53, D54, D55, D135): KIND task -> project, TODO state -> PROJ, remove NEXT
+// and AVAILABLE_FROM.
 const ConvertToProjectOpID = "task.convert-project"
 
 // ConvertToProjectOperation implements task-to-project conversion.
@@ -154,9 +155,9 @@ func (ConvertToProjectOperation) Plan(doc *org.Document, req op.Request) (op.Pla
 				Replacement: []byte(indent + ":" + p.Key + ": project"),
 			})
 		}
-		if strings.EqualFold(p.Key, "NEXT") {
+		if strings.EqualFold(p.Key, "NEXT") || strings.EqualFold(p.Key, "AVAILABLE_FROM") {
 			start, end := p.Range.Start, p.Range.End
-			// Remove the whole NEXT line including its line ending.
+			// Remove the whole task-only property line including its line ending.
 			for end < len(content) && (content[end] == '\r' || content[end] == '\n') {
 				end++
 			}
@@ -166,8 +167,6 @@ func (ConvertToProjectOperation) Plan(doc *org.Document, req op.Request) (op.Pla
 	if !kindFound {
 		return op.PlanResult{}, errors.New("task convert: KIND property not found")
 	}
-	// AVAILABLE_FROM cleanup remains open (D54 open question); it is left in
-	// place and is no longer a valid project attribute.
 	sort.Slice(edits, func(i, j int) bool {
 		if edits[i].StartByte != edits[j].StartByte {
 			return edits[i].StartByte < edits[j].StartByte
