@@ -347,6 +347,14 @@
     (check (string-match-p "conflict-1" (buffer-string)) "diagnostic org id shown")
     (check (string-match-p "diagnostics: 1" header-line-format) "diagnostics header count"))
 
+  ;; Outline view shows hierarchy.
+  (memo-ui-outline)
+  (with-current-buffer memo-ui-outline-buffer
+    (check (derived-mode-p 'memo-ui-outline-mode) "outline mode")
+    (check (string-match-p "项目一" (buffer-string)) "outline project rendered")
+    (check (string-match-p "搜索服务" (buffer-string)) "outline task rendered")
+    (check (string-match-p "top-level nodes" header-line-format) "outline header"))
+
   ;; Task focus view aggregates record, subtasks and timeline.
   (memo-ui--refresh-tasks memo-ui-tasks-buffer)
   (with-current-buffer memo-ui-tasks-buffer

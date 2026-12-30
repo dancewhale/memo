@@ -35,6 +35,7 @@
 (defvar memo-ui-record-buffer "*Memo Record*")
 (defvar memo-ui-focus-buffer "*Memo Task Focus*")
 (defvar memo-ui-nodes-buffer "*Memo Nodes*")
+(defvar memo-ui-outline-buffer "*Memo Outline*")
 
 (defcustom memo-ui-default-worklog-file nil
   "Default file used when adding worklogs from the tasks view."
@@ -343,6 +344,7 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-outline-mode) (memo-ui--refresh-outline (current-buffer)))
    ((derived-mode-p 'memo-ui-nodes-mode)
     (let ((p memo-ui--nodes-params))
       (memo-ui--refresh-nodes (current-buffer) (plist-get p :kind) (plist-get p :tag) (plist-get p :limit))))
@@ -960,6 +962,75 @@ the buffer after insertion."
         (insert body "\n")))
     (save-buffer)
     id))
+
+;;; Outline view
+
+(define-derived-mode memo-ui-outline-mode special-mode "Memo-Outline"
+  "Major mode for the Memo node outline view.")
+
+(define-key memo-ui-outline-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-outline-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-outline-mode-map (kbd "q") #'quit-window)
+
+(defun memo-ui--insert-outline-nodes (nodes depth)
+  "Insert outline NODES at DEPTH."
+  (dolist (entry (append nodes nil))
+    (let* ((node (plist-get entry :node))
+           (file (plist-get entry :file))
+           (title (or (plist-get node :title) ""))
+           (todo (or (plist-get node :todoKeyword) ""))
+           (kind (or (plist-get node :kind) ""))
+           (org-id (or (plist-get node :orgId) ""))
+           (tags (mapconcat #'identity (append (plist-get node :tags) nil) ":"))
+           (indent (make-string (* 2 depth) ?\s))
+           (start (point)))
+      (insert (format "%s- %s%s%s%s%s\n"
+                      indent
+                      (if (string-empty-p todo) "" (concat todo " "))
+                      title
+                      (if (string-empty-p kind) "" (format " [%s]" kind))
+                      (if (string-empty-p org-id) "" (format " (%s)" org-id))
+                      (if (string-empty-p tags) "" (format " :%s:" tags))))
+      (put-text-property start (point) 'memo-ui-file (plist-get file :realPath))
+      (put-text-property start (point) 'memo-ui-title title)
+      (dolist (child (append (plist-get entry :children) nil))
+        (memo-ui--insert-outline-nodes (list child) (1+ depth))))))
+
+(defun memo-ui--render-outline (resp &optional buffer)
+  "Render outline response RESP into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-outline-buffer)))
+         (nodes (append (plist-get resp :outline) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-outline-mode)
+        (memo-ui-outline-mode))
+      (setq header-line-format
+            (format "%s | top-level nodes: %d"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (length nodes)))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if (null nodes)
+            (insert "No outline nodes.\n")
+          (memo-ui--insert-outline-nodes nodes 0))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-outline (&optional buffer)
+  "Refresh outline view in BUFFER."
+  (let* ((resp (memo-rpc-outline))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-outline-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-outline-buffer)))))
+    (memo-ui--render-outline resp buf)
+    resp))
+
+(defun memo-ui-outline ()
+  "Open the Memo node outline view."
+  (interactive)
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-outline-buffer)))
+    (memo-ui--refresh-outline buf)
+    (pop-to-buffer buf)))
 
 ;;; Kind-filtered node views (Question/Judgment/Note)
 

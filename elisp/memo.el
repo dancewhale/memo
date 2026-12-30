@@ -26,6 +26,11 @@
 (defvar memo-command-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "t") #'memo-ui-tasks)
+    (define-key map (kbd "o") #'memo-ui-outline)
+    (define-key map (kbd "f") #'memo-ui-task-focus)
+    (define-key map (kbd "n") #'memo-ui-notes)
+    (define-key map (kbd "Q") #'memo-ui-questions)
+    (define-key map (kbd "J") #'memo-ui-judgments)
     (define-key map (kbd "c") #'memo-ui-candidates)
     (define-key map (kbd "p") #'memo-ui-projects)
     (define-key map (kbd "l") #'memo-ui-timeline)
