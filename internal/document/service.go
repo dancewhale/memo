@@ -29,6 +29,7 @@ type Service struct {
 	cache   map[string]*originalCache
 
 	reportedOpen map[string]map[string]bool // source -> real paths
+	unknown      map[string]bool            // files from abnormally closed LSP sessions (D106)
 	emacsProbe   EmacsProbe
 }
 
@@ -69,6 +70,7 @@ func NewService() *Service {
 		tokenGen:     randomToken,
 		cache:        make(map[string]*originalCache),
 		reportedOpen: make(map[string]map[string]bool),
+		unknown:      make(map[string]bool),
 	}
 }
 
@@ -122,6 +124,7 @@ func (s *Service) Open(connID ConnID, uri string, version int, text string) (Ses
 	if oldToken, ok := s.byKey[key]; ok {
 		s.invalidateLocked(oldToken)
 	}
+	delete(s.unknown, realPath)
 	token := s.nextTokenLocked()
 	snap := newSnapshot(token, accessPath, realPath, version, []byte(text), false)
 	sess := &session{
@@ -200,6 +203,7 @@ func (s *Service) Close(connID ConnID, uri string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := SessionKey{ConnID: connID, RealPath: realPath}
+	delete(s.unknown, realPath)
 	if token, ok := s.byKey[key]; ok {
 		s.invalidateLocked(token)
 	}
@@ -214,11 +218,25 @@ func (s *Service) CloseConnection(connID ConnID) {
 	for token, sess := range s.sessions {
 		if sess.key.ConnID == connID {
 			tokens = append(tokens, token)
+			// D106: documents left open on an abnormally closed LSP connection
+			// become unknown until confirmed closed or reopened.
+			s.unknown[sess.realPath] = true
 		}
 	}
 	for _, token := range tokens {
 		s.invalidateLocked(token)
 	}
+}
+
+// ClearUnknown marks a file as confirmed closed/reopened (for example after
+// explicit native detection).
+func (s *Service) ClearUnknown(realPath string) {
+	if rp, err := resolveFSPath(realPath); err == nil {
+		realPath = rp
+	}
+	s.mu.Lock()
+	delete(s.unknown, realPath)
+	s.mu.Unlock()
 }
 
 // MarkRestorePending marks a session as waiting for full-text restoration

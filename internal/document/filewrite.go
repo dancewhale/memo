@@ -58,6 +58,9 @@ func (s *Service) ApplyUnopened(ctx context.Context, accessPath, realPath, baseH
 			break
 		}
 	}
+	hasReporter := len(s.reportedOpen) > 0
+	isUnknown := s.unknown[realPath]
+	probe := s.emacsProbe
 	s.mu.Unlock()
 	if openTokens > 1 {
 		return ApplyUnopenedResult{}, ErrMultiSessionAmbiguous
@@ -65,14 +68,15 @@ func (s *Service) ApplyUnopened(ctx context.Context, accessPath, realPath, baseH
 	if openTokens == 1 || reported {
 		return ApplyUnopenedResult{}, ErrOpenDocument
 	}
-	// When no collaboration source reports open files, consult emacsclient
-	// native detection (D109-D111); probe failures fall back to D110 allowing
-	// an independently validated write.
-	s.mu.Lock()
-	probe := s.emacsProbe
-	hasReporter := len(s.reportedOpen) > 0
-	s.mu.Unlock()
-	if !hasReporter && probe != nil {
+	if hasReporter {
+		// D106: RPC collaboration is present but LSP lost this document's
+		// session; keep it unknown/protected until reopened or closed.
+		if isUnknown {
+			return ApplyUnopenedResult{}, ErrOpenDocument
+		}
+	} else if probe != nil && !isUnknown {
+		// When no collaboration source reports open files, consult emacsclient
+		// native detection (D109-D111); probe failures fall back to D110.
 		reachable, unknown, err := probe.Probe(ctx)
 		if err == nil && !unknown && reachable {
 			files, ferr := probe.NativeOpenFiles(ctx)
@@ -89,7 +93,28 @@ func (s *Service) ApplyUnopened(ctx context.Context, accessPath, realPath, baseH
 				}
 			}
 		}
+	} else if !hasReporter && isUnknown && probe != nil {
+		// Completely lost collaboration with a reachable Emacs: use native
+		// detection to confirm the file is no longer open before writing.
+		reachable, unknown, err := probe.Probe(ctx)
+		if err == nil && !unknown && reachable {
+			files, ferr := probe.NativeOpenFiles(ctx)
+			if ferr == nil {
+				for _, f := range files {
+					rp, rerr := resolveFSPath(f)
+					if rerr != nil {
+						return ApplyUnopenedResult{}, ErrOpenDocument
+					}
+					if rp == realPath {
+						return ApplyUnopenedResult{}, ErrOpenDocument
+					}
+				}
+				s.ClearUnknown(realPath)
+			}
+		}
 	}
+	// If isUnknown and no reporter and probe nil/unknown/failure: D110 permits
+	// an independently validated write when collaboration is completely lost.
 
 	content, err := os.ReadFile(realPath)
 	if err != nil {

@@ -399,3 +399,64 @@ func TestEmacsProbeProtectsOpenFiles(t *testing.T) {
 		t.Fatalf("reporter present should skip native probe: %v", err)
 	}
 }
+
+func TestLSPDisconnectUnknownStateProtection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lost.org")
+	content := []byte("* TODO 任务\n")
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := contentHash(content)
+	svc := NewService()
+	if _, err := svc.Open(1, uriOf(path), 1, string(content)); err != nil {
+		t.Fatal(err)
+	}
+	svc.CloseConnection(1)
+
+	// RPC collaboration still present -> unknown document remains protected (D106).
+	svc.ReportOpenFiles("rpc:1", []string{filepath.Join(dir, "other.org")})
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); !errors.Is(err, ErrOpenDocument) {
+		t.Fatalf("unknown with reporter err = %v", err)
+	}
+	// No reporter and no probe -> D110 allows independently validated write.
+	svc.ClearOpenFiles("rpc:1")
+	if _, err := svc.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("D110 lost collaboration err = %v", err)
+	}
+
+	// Reopen/close explicit clears unknown.
+	svc2 := NewService()
+	if _, err := svc2.Open(1, uriOf(path), 1, string(content)); err != nil {
+		t.Fatal(err)
+	}
+	svc2.CloseConnection(1)
+	if err := svc2.Close(2, uriOf(path)); err != nil {
+		t.Fatal(err)
+	}
+	svc2.ReportOpenFiles("rpc:1", nil)
+	if _, err := svc2.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("explicit close should clear unknown: %v", err)
+	}
+
+	// Reachable Emacs confirms file closed via native detection, clears unknown.
+	svc3 := NewService()
+	svc3.SetEmacsProbe(fakeEmacsProbe{reachable: true, files: []string{filepath.Join(dir, "other.org")}})
+	if _, err := svc3.Open(1, uriOf(path), 1, string(content)); err != nil {
+		t.Fatal(err)
+	}
+	svc3.CloseConnection(1)
+	if _, err := svc3.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); err != nil {
+		t.Fatalf("native confirmation write err = %v", err)
+	}
+	// Native detection still listing file keeps protection.
+	svc4 := NewService()
+	svc4.SetEmacsProbe(fakeEmacsProbe{reachable: true, files: []string{path}})
+	if _, err := svc4.Open(1, uriOf(path), 1, string(content)); err != nil {
+		t.Fatal(err)
+	}
+	svc4.CloseConnection(1)
+	if _, err := svc4.ApplyUnopened(context.Background(), path, path, hash, []Edit{}); !errors.Is(err, ErrOpenDocument) {
+		t.Fatalf("native open should protect: %v", err)
+	}
+}
