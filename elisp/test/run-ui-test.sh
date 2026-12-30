@@ -20,6 +20,7 @@ cat >"$org" <<'ORG'
 :KIND: project
 :END:
 ** TODO 搜索服务
+SCHEDULED: <2026-12-23 Wed> DEADLINE: <2026-12-25 Fri 18:00>
 :PROPERTIES:
 :ID: task-1
 :KIND: task

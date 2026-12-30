@@ -65,6 +65,23 @@
           (format "coverage: %s (%d incomplete)" state (length issues))
         (format "coverage: %s" state)))))
 
+(defun memo-ui--format-timestamp (ts)
+  "Format a model timestamp plist as YYYY-MM-DD[ HH:MM]."
+  (when (and (listp ts) (plist-get ts :year))
+    (let ((base (format "%04d-%02d-%02d"
+                        (plist-get ts :year)
+                        (plist-get ts :month)
+                        (plist-get ts :day))))
+      (if (plist-get ts :hasTime)
+          (format "%s %02d:%02d" base (plist-get ts :hour) (plist-get ts :minute))
+        base))))
+
+(defun memo-ui--planning-date (planning key)
+  "Return the first timestamp date for PLANNING KEY (:scheduled/:deadline/:closed)."
+  (when (listp planning)
+    (let ((seq (append (plist-get planning key) nil)))
+      (when seq (memo-ui--format-timestamp (car seq))))))
+
 (defun memo-ui--date-string (date)
   "Format a Memo date plist."
   (if (and (listp date) (plist-get date :hasDate))
@@ -86,8 +103,9 @@
   (setq tabulated-list-format
         [("State" 10 t)
          ("Pri" 4 nil)
-         ("Title" 36 t)
-         ("Project" 20 t)
+         ("Title" 30 t)
+         ("Project" 16 t)
+         ("Due" 12 nil)
          ("ID" 20 nil)])
   (setq tabulated-list-padding 2)
   (setq tabulated-list-sort-key nil)
@@ -135,6 +153,7 @@
                       (or (plist-get node :priority) "")
                       (or (plist-get node :title) "")
                       (if project (or (plist-get project :title) "") "")
+                      (or (memo-ui--planning-date (plist-get node :planning) :deadline) "")
                       (or id ""))))
             (push (list id row) entries)))))
     (list (nreverse entries) table)))
@@ -1083,6 +1102,24 @@ the buffer after insertion."
           (insert (format "Project: %s (%s)\n"
                           (or (plist-get project :title) "")
                           (or (plist-get project :orgId) ""))))
+        (let ((planning (plist-get node :planning)))
+          (when (listp planning)
+            (let ((sched (memo-ui--planning-date planning :scheduled))
+                  (deadline (memo-ui--planning-date planning :deadline))
+                  (closed (memo-ui--planning-date planning :closed)))
+              (when (or sched deadline closed)
+                (insert "Planning:")
+                (when sched (insert (format " SCHEDULED=%s" sched)))
+                (when deadline (insert (format " DEADLINE=%s" deadline)))
+                (when closed (insert (format " CLOSED=%s" closed)))
+                (insert "\n")))))
+        (let ((props (append (plist-get node :properties) nil)))
+          (when props
+            (insert "Properties: "
+                    (mapconcat (lambda (p)
+                                 (format "%s=%s" (plist-get p :key) (plist-get p :value)))
+                               props " ")
+                    "\n")))
         (insert "\n--- Record ---\n")
         (if record
             (dolist (frag (append (plist-get record :record) nil))

@@ -44,6 +44,7 @@
     (check (string-match-p "搜索服务" (buffer-string)) "task row rendered")
     (check (string-match-p "coverage: complete" header-line-format) "header coverage")
     (check (string-match-p "diagnostics: 1" header-line-format) "header diagnostics count")
+    (check (string-match-p "2026-12-25" (buffer-string)) "tasks view shows deadline")
     (goto-char (point-min))
     (search-forward "搜索服务")
     (let ((res (memo-ui-complete-task)))
@@ -360,7 +361,10 @@
     (check (string-match-p "--- Subtasks ---" (buffer-string)) "focus subtasks section")
     (check (string-match-p "--- Timeline ---" (buffer-string)) "focus timeline section")
     (check (string-match-p "实验日志" (buffer-string)) "focus timeline worklog")
-    (check (string-match-p "focus |" header-line-format) "focus header"))
+    (check (string-match-p "focus |" header-line-format) "focus header")
+    (check (string-match-p "DEADLINE=2026-12-25" (buffer-string)) "focus shows deadline")
+    (check (string-match-p "SCHEDULED=2026-12-23" (buffer-string)) "focus shows scheduled")
+    (check (string-match-p "Properties: ID=task-1" (buffer-string)) "focus shows properties"))
 
   ;; Record content view shows Record fragments.
   (memo-ui-record org-file "log-1")
