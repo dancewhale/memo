@@ -457,7 +457,18 @@
                                         (and (equal (plist-get (plist-get it :source) :orgId) jgid)
                                              (equal (plist-get it :targetStatus) "ok")))
                                       (append (plist-get resp :items) nil)))))
-           "created judgment linked to question in relation query"))
+           "created judgment linked to question in relation query")
+    (memo-ui-questions)
+    (with-current-buffer memo-ui-nodes-buffer
+      (check (derived-mode-p 'memo-ui-nodes-mode) "questions mode")
+      (check (string-match-p "长期问题一" (buffer-string)) "question list contains new question")
+      (check (string-match-p "kind=question" header-line-format) "question list header"))
+    (memo-ui-notes)
+    (with-current-buffer memo-ui-nodes-buffer
+      (check (string-match-p "知识笔记一" (buffer-string)) "note list contains new note"))
+    (memo-ui-judgments)
+    (with-current-buffer memo-ui-nodes-buffer
+      (check (string-match-p "判断一" (buffer-string)) "judgment list contains new judgment")))
 
   ;; Confirmation flow: accept sends a live confirm request with updated preconditions.
   (let ((calls nil)

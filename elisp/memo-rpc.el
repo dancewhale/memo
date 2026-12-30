@@ -278,6 +278,13 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
   (memo-rpc-request 'memo/query/coverage
                     (when scope (list :scope (vconcat scope)))))
 
+(defun memo-rpc-nodes (kind &optional tag limit)
+  "List Saved nodes of KIND with optional TAG/LIMIT (prototype)."
+  (let ((params (list :kind kind)))
+    (when (and tag (not (string-empty-p tag))) (setq params (plist-put params :tag tag)))
+    (when (and limit (> limit 0)) (setq params (plist-put params :limit limit)))
+    (memo-rpc-request 'memo/query/nodes params)))
+
 (defun memo-rpc-record (real-path org-id)
   "Read Direct/Record/Subtree content for ORG-ID in REAL-PATH (prototype)."
   (memo-rpc-request 'memo/query/record

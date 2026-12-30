@@ -184,6 +184,19 @@ func TestAPIBusinessMethodsAndSaveBridge(t *testing.T) {
 	if len(jResp.Items) != 1 || jResp.Items[0].Node.OrgID != "j-1" || jResp.Items[0].Date.DateString() != "2026-12-20" {
 		t.Fatalf("journals = %+v", jResp)
 	}
+	// Kind-filtered node listing prototype.
+	nodesParams, _ := json.Marshal(map[string]interface{}{"kind": "question"})
+	nodesRaw, err := srv.handleNodes(ctx, nil, nodesParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodesResp := nodesRaw.(NodesResponse)
+	if len(nodesResp.Items) != 1 || nodesResp.Items[0].Node.OrgID != "q-001" {
+		t.Fatalf("nodes = %+v", nodesResp)
+	}
+	if _, err := srv.handleNodes(ctx, nil, json.RawMessage(`{}`)); err == nil {
+		t.Fatal("missing kind should error")
+	}
 	// Record content prototype.
 	recParams, _ := json.Marshal(map[string]string{"realPath": orgPath, "orgId": "task-1"})
 	recRaw, err := srv.handleRecord(ctx, nil, recParams)

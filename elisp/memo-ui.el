@@ -34,6 +34,7 @@
 (defvar memo-ui-journals-buffer "*Memo Journals*")
 (defvar memo-ui-record-buffer "*Memo Record*")
 (defvar memo-ui-focus-buffer "*Memo Task Focus*")
+(defvar memo-ui-nodes-buffer "*Memo Nodes*")
 
 (defcustom memo-ui-default-worklog-file nil
   "Default file used when adding worklogs from the tasks view."
@@ -342,6 +343,9 @@
    ((derived-mode-p 'memo-ui-tasks-mode) (memo-ui--refresh-tasks (current-buffer)))
    ((derived-mode-p 'memo-ui-timeline-mode) (memo-ui--refresh-timeline (current-buffer) memo-ui--timeline-filter))
    ((derived-mode-p 'memo-ui-candidates-mode) (memo-ui--refresh-candidates (current-buffer)))
+   ((derived-mode-p 'memo-ui-nodes-mode)
+    (let ((p memo-ui--nodes-params))
+      (memo-ui--refresh-nodes (current-buffer) (plist-get p :kind) (plist-get p :tag) (plist-get p :limit))))
    ((derived-mode-p 'memo-ui-focus-mode) (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id))
    ((derived-mode-p 'memo-ui-record-mode)
     (let ((a memo-ui--record-args))
@@ -956,6 +960,85 @@ the buffer after insertion."
         (insert body "\n")))
     (save-buffer)
     id))
+
+;;; Kind-filtered node views (Question/Judgment/Note)
+
+(define-derived-mode memo-ui-nodes-mode special-mode "Memo-Nodes"
+  "Major mode for Kind-filtered node lists.")
+
+(define-key memo-ui-nodes-mode-map (kbd "g") #'memo-ui-refresh)
+(define-key memo-ui-nodes-mode-map (kbd "RET") #'memo-ui-open-entry)
+(define-key memo-ui-nodes-mode-map (kbd "q") #'quit-window)
+
+(defvar-local memo-ui--nodes-params nil)
+
+(defun memo-ui--render-nodes (resp params &optional buffer)
+  "Render nodes response RESP and PARAMS into BUFFER."
+  (let* ((buf (or buffer (get-buffer-create memo-ui-nodes-buffer)))
+         (items (append (plist-get resp :items) nil)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'memo-ui-nodes-mode)
+        (memo-ui-nodes-mode))
+      (setq memo-ui--nodes-params params)
+      (setq header-line-format
+            (format "%s | %s | %d items"
+                    (memo-ui--coverage-text (plist-get resp :coverage))
+                    (memo-ui--filter-summary params)
+                    (length items)))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if (null items)
+            (insert "No nodes.\n")
+          (dolist (it items)
+            (let* ((node (plist-get it :node))
+                   (file (plist-get it :file))
+                   (title (or (plist-get node :title) ""))
+                   (org-id (or (plist-get node :orgId) ""))
+                   (tags (mapconcat #'identity (append (plist-get node :tags) nil) ":"))
+                   (start (point)))
+              (insert (format "%s (%s)%s\n"
+                              title org-id
+                              (if (string-empty-p tags) "" (format " :%s:" tags))))
+              (put-text-property start (point) 'memo-ui-file (plist-get file :realPath))
+              (put-text-property start (point) 'memo-ui-title title)
+              (put-text-property start (point) 'memo-ui-entry it))))
+        (goto-char (point-min))))
+    buf))
+
+(defun memo-ui--refresh-nodes (&optional buffer kind tag limit)
+  "Refresh nodes view in BUFFER for KIND/TAG/LIMIT."
+  (let* ((resp (memo-rpc-nodes kind tag limit))
+         (params (list :kind kind))
+         (buf (or buffer (if (derived-mode-p 'memo-ui-nodes-mode)
+                             (current-buffer)
+                           (get-buffer-create memo-ui-nodes-buffer)))))
+    (when (and tag (not (string-empty-p tag))) (setq params (plist-put params :tag tag)))
+    (when (and limit (> limit 0)) (setq params (plist-put params :limit limit)))
+    (memo-ui--render-nodes resp params buf)
+    resp))
+
+(defun memo-ui-nodes (kind &optional tag limit)
+  "Open a list view of Saved nodes of KIND."
+  (interactive "sKind (task/project/worklog/questions/etc): ")
+  (memo-ui--ensure-connected)
+  (let ((buf (get-buffer-create memo-ui-nodes-buffer)))
+    (memo-ui--refresh-nodes buf kind tag limit)
+    (pop-to-buffer buf)))
+
+(defun memo-ui-questions (&optional tag limit)
+  "Open the Question list view."
+  (interactive)
+  (memo-ui-nodes "question" tag limit))
+
+(defun memo-ui-judgments (&optional tag limit)
+  "Open the Judgment list view."
+  (interactive)
+  (memo-ui-nodes "judgment" tag limit))
+
+(defun memo-ui-notes (&optional tag limit)
+  "Open the Note list view."
+  (interactive)
+  (memo-ui-nodes "note" tag limit))
 
 ;;; Record content view (D56–D58, D67)
 

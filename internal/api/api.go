@@ -80,6 +80,7 @@ func (s *Server) Register(r *rpc.Server) {
 	r.Register("memo/query/search", s.handleSearch)
 	r.Register("memo/query/journals", s.handleJournals)
 	r.Register("memo/query/record", s.handleRecord)
+	r.Register("memo/query/nodes", s.handleNodes)
 	r.Register("memo/modify", s.handleModify)
 	r.Register("memo/modifyBatch", s.handleModifyBatch)
 	r.Register("memo/diff", s.handleDiff)
@@ -384,6 +385,73 @@ func (s *Server) handleRecord(ctx context.Context, conn *jsonrpc.Conn, params js
 		out.Record = []RecordFragment{}
 	}
 	return out, nil
+}
+
+// NodesResponse is the prototype Kind-filtered node listing result.
+type NodesResponse struct {
+	Kind     string         `json:"kind"`
+	Items    []NodeWithFile `json:"items"`
+	Coverage model.Coverage `json:"coverage"`
+}
+
+// NodeWithFile pairs an indexed node with its file record.
+type NodeWithFile struct {
+	Node model.Node `json:"node"`
+	File model.File `json:"file"`
+}
+
+func (s *Server) handleNodes(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
+	var p struct {
+		Kind  string `json:"kind"`
+		Tag   string `json:"tag"`
+		Limit int    `json:"limit"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
+	}
+	kind := strings.ToLower(strings.TrimSpace(p.Kind))
+	if kind == "" {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "kind is required", nil)
+	}
+	limit := p.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	ds, cov, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+	}
+	files := make(map[int64]model.File, len(ds.Files))
+	for _, f := range ds.Files {
+		files[f.ID] = f
+	}
+	items := []NodeWithFile{}
+	for _, n := range ds.Nodes {
+		if strings.ToLower(strings.TrimSpace(n.Kind)) != kind {
+			continue
+		}
+		if p.Tag != "" {
+			found := false
+			for _, t := range n.Tags {
+				if t == p.Tag {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		f, ok := files[n.FileID]
+		if !ok {
+			continue
+		}
+		items = append(items, NodeWithFile{Node: n, File: f})
+		if len(items) >= limit {
+			break
+		}
+	}
+	return NodesResponse{Kind: kind, Items: items, Coverage: cov}, nil
 }
 
 func (s *Server) handleModify(ctx context.Context, conn *jsonrpc.Conn, params json.RawMessage) (interface{}, error) {
