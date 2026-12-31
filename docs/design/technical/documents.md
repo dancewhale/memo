@@ -1,6 +1,6 @@
 # 技术规范：文档协作与写入安全
 
-[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [数据模型](data-model.md) · [协议](protocols.md) · [交互规范](interaction.md)
+[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [数据模型](data-model.md) · [协议](protocols.md) · [交互规范](interaction.md) · [实现状态](../status.md)
 
 本文定义文档会话、Live/Saved 读取、同步与恢复、写前校验、单目标与批量修改、确认流程以及跨协议写保护。索引的构建与更新见 [indexing.md](indexing.md)。
 
@@ -170,15 +170,13 @@
 
 业务拒绝、跳过、需确认和失败通过正常 RPC `result` 返回；JSON-RPC error 仅用于协议错误、参数结构错误、未知方法或内部错误。
 
-## 7. `memo/applyEdit` 与持久化回报
+## 7. `memo/applyEdit` 的应用语义
 
-- Go 通过 LSP 连接向 Emacs 发送 `memo/applyEdit` 请求，携带会话令牌与单份文档的 WorkspaceEdit（URI、期望版本、UTF-32 范围编辑）。
-- Emacs 校验：目标为打开的基础 Buffer、会话令牌匹配、版本等于当前文档版本、编辑范围合法且不重叠；通过后原子应用。
-- 响应：`applied: true` 时附带 `persistence`：
-  - 应用前 Buffer 干净：应用后同步保存，成功 `persisted`，失败 `save-failed`（修改留在 Buffer）；
-  - 应用前 Buffer 已有草稿：只应用不保存，`buffer-only`。
-  - 失败时 `applied: false`，`failureReason` 为 `stale-session`、`version-mismatch`、`not-open`、`invalid-edit` 或 `apply-failed`，Buffer 不变（应用异常回滚）。
-- Go 在 `memo/applyEdit` 在途期间不把高于基准版本的中间快照标为就绪；成功解除并恢复增量同步，失败回滚后进入 `restorePending`。
+请求/响应字段、单文档 WorkspaceEdit 结构、校验顺序与失败原因码见 [protocols.md](protocols.md#4-lsp-端点)。文档服务与 Emacs 适配模块负责以下行为语义：
+
+- 只有通过令牌、版本、目标打开状态和编辑范围校验的修改才能原子应用；校验失败或应用异常时 Buffer 保持不变。
+- 持久化回报：应用前 Buffer 干净时应用后同步保存，成功 `persisted`，保存失败 `save-failed`（修改留在 Buffer）；应用前已有草稿时只应用不保存，`buffer-only`。
+- Go 在 `memo/applyEdit` 在途期间不把高于基准版本的中间快照标为就绪；成功解除并恢复增量同步，失败回滚后进入 `restorePending`，直到更高版本全文更新。
 - 发出请求或开始替换磁盘文件前可取消；已提交应用按实际结果报告，不伪装为取消，也不触发自动重试。
 - Eglot 内部接口依赖集中在独立适配模块，其他模块不直接访问 `eglot--` 内部变量/函数；适配模块统一提供立即发送、撤销后全文恢复、间接视图全文回退和令牌编辑应用，并在启动时检查内部符号兼容性（D104、D118、D119）。
 

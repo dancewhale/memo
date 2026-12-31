@@ -47,7 +47,7 @@ memo: ... listening rpc=/run/user/1000/memo/memo.sock lsp=/run/user/1000/memo/ls
 
 ### 3.2 配置项
 
-优先级：命令行参数 > 环境变量 > 默认值。
+优先级：命令行参数 > 环境变量 > 默认值。完整配置定义（含原始数据/索引目录与扫描间隔等）见 [backend.md](design/technical/backend.md#2-配置与运行)；下表为使用速查。
 
 | 参数 | 环境变量 | 默认值 | 说明 |
 |---|---|---|---|
@@ -137,6 +137,8 @@ journalctl --user -u memo -f
 - 间接 Buffer（`clone-indirect-buffer`）由适配模块归一化，与基础 Buffer 共用同一文档会话，编辑以全文形式同步到基础 Buffer。
 
 ## 5. Org 数据约定（新格式）
+
+> 本节为使用速查摘要；字段与语义的完整规范见 [data-model.md](design/technical/data-model.md)。
 
 **D139：旧格式不会自动迁移。** 系统只把带新约定的 `:ID:` / `:KIND:` 等结构的节点纳入对应领域视图，旧内容按普通节点保留、可被大纲/搜索看到。扫描永不改写源文件；仅创建或明确操作时才写回。
 
@@ -403,7 +405,7 @@ SCHEDULED: <2026-12-30 Wed 09:00> DEADLINE: <2026-12-31 Thu 18:00>
 - 写入操作：`task.complete`、`task.set-state`、`task.convert-project`、`node.promote`（含有/无 Org ID、UUID 生成）、`relation.add`；单目标 Saved→Live 自动重试一次、确认、结构化差异基础信息、批量分组/部分成功/文档级合并应用、D96 按需 diff RPC。
 - Emacs：RPC 客户端生命周期、Eglot 适配模块（立即发送、全文恢复、间接 Buffer 归一化、令牌应用/回滚）、任务/候选/专注/项目/时间线/日记/搜索/关系/记录/节点列表/诊断/覆盖/会话/差异视图、本地创建命令、任务状态/完成/转项目/转正/进度/关系操作。
 
-### 8.2 部分实现或原型限制
+### 8.2 部分实现或原型限制（用户视角摘要，完整状态见 [status.md](design/status.md)）
 
 | 项目 | 现状 |
 |---|---|

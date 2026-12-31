@@ -1,6 +1,6 @@
 # 技术规范：传输协议与接口
 
-[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [文档协作](documents.md) · [后端模块](backend.md)
+[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [文档协作](documents.md) · [后端模块](backend.md) · [实现状态](../status.md)
 
 本文定义 Go 服务与 Emacs 之间的两个独立端点：LSP 文档协作端点与 Memo RPC 业务端点，包括传输、生命周期、协议方法、业务方法字段和操作约定。
 
@@ -148,7 +148,7 @@ Go 成功返回：
 }
 ```
 
-  只接受单份文档的 WorkspaceEdit；响应 `{"applied": true, "persistence": "persisted"|"buffer-only"|"save-failed"}` 或 `{"applied": false, "failureReason": "stale-session"|"version-mismatch"|"not-open"|"invalid-edit"|"apply-failed"}`；令牌/版本/编辑非法或应用失败时 Buffer 保持不变；校验与回滚语义见 [documents.md](documents.md)。
+  只接受单份文档的 WorkspaceEdit；响应 `{"applied": true, "persistence": "persisted"|"buffer-only"|"save-failed"}` 或 `{"applied": false, "failureReason": "stale-session"|"version-mismatch"|"not-open"|"invalid-edit"|"apply-failed"}`；令牌/版本/编辑非法或应用失败时 Buffer 保持不变；应用、持久化回报、门控与恢复语义见 [documents.md](documents.md#7-memoapplyedit-的应用语义)。
 
 - 多个 LSP 客户端连接并存，各自维护独立会话与打开批次；`shutdown`/`exit` 只结束该连接。
 
@@ -197,7 +197,7 @@ Go 成功返回：
 ### 5.5 索引与会话方法
 
 - `memo/index/sync` / `memo/index/rebuild`：触发当前配置 Org 根与原始记录域的按需同步或全量重建，返回 `{started, reason?, coverage}`；重建进行中返回 `started: false, reason: "rebuild-in-progress"`。
-- `memo/session/list`：列出原始会话记录摘要（`sessionId`、`version`）。
+- 会话原始记录条目与材料引用字段以 [backend.md](backend.md#33-ai-会话原始存储) 为准；`memo/session/list`：列出原始会话记录摘要（`sessionId`、`version`）。
 - `memo/session/load`：参数 `sessionId`；返回 JSONL 条目（`seq`、`submissionId`、`type`：`user-input`/`raw-reply`、`text`、`materials`）与独立人工结论及版本。
 - `memo/session/conclude`：参数 `sessionId`、`text`、可选 `expectedVersion`；保存带预期版本的人工结论；版本冲突返回 `saved: false, reason: "version-conflict"`。
 - 会话消息与元数据的具体字段见[开放问题](../open-questions.md)；AI 授权边界见 [integrations.md](integrations.md)。
@@ -208,5 +208,5 @@ Go 成功返回：
 - **连接生命周期**：握手版本 1 成功/非法版本拒绝且不发送业务请求；每次重连重新握手与上报清单；未就绪不发送业务请求；清单参数校验、按真实路径去重；`memo/cancel` 停止等待且不执行修改；等待默认 2 秒/请求 10 秒超时行为符合约定（D121）。
 - **服务与重连**：systemd 前台运行、Emacs 退出不停止服务；重复启动拒绝、失效套接字清理、权限异常不自动删除；RPC 断开不重放旧请求、LSP 会话继续、指数退避重连；多客户端清单并集保护（D122）。
 - **LSP 端点**：双套接字并存；Eglot `:process` 连接、`initialize` 能力（UTF-32、增量同步、保存）、`didOpen/Change/Save/Close` 版本顺序；`shutdown`/`exit` 只关闭当前连接；多 LSP 客户端独立；Go 重启后重建连接（D123、D125）。
-- **令牌与 `memo/applyEdit`**：`didOpen` 下发 `memo/documentSession`；单文档 WorkspaceEdit 校验与失败原因码；应用失败回滚并返回 `apply-failed`；令牌过期/版本不符/未打开/非法结构均不修改 Buffer；Eglot 内部符号缺失明确报不兼容（D117、D118、D119）。
+- **令牌与自定义消息**：`didOpen` 下发 `memo/documentSession`；单文档 WorkspaceEdit 校验与失败原因码符合第 4 节；Eglot 内部符号缺失明确报不兼容；应用/持久化/门控/恢复行为验收见 [documents.md](documents.md#10-验收要点)（D117–D119）。
 - **业务方法字段**：各查询返回约定字段与覆盖状态；`memo/modify`/`modifyBatch`/`diff` 返回结构化结果且业务状态不表现为 JSON-RPC error；各操作前提、比较字段与编辑语义符合第 5.4 节；未知操作/参数按约定拒绝且不写入（D130–D135、D138）。

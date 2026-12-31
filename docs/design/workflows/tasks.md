@@ -2,6 +2,8 @@
 
 [核心总体架构](../core.md) · [需求基线](../requirements.md) · [数据模型](../technical/data-model.md) · [文档写入](../technical/documents.md) · [工作时间线](timeline.md)
 
+关联需求：R-TASK-01–R-TASK-07。
+
 ## 范围与入口
 
 任务系统围绕两个工作组织：**选任务**时快速比较多个任务；**继续任务**时暂时排除其他干扰，恢复一个任务的完整上下文。任务可以从 Org 光标、任务列表或搜索结果进入，用同一个稳定 Org ID 打开专注视图。

@@ -1,6 +1,6 @@
 # 技术规范：解析、索引、重建与检索
 
-[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [数据模型](data-model.md) · [文档与写入](documents.md) · [后端模块](backend.md)
+[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [数据模型](data-model.md) · [文档与写入](documents.md) · [后端模块](backend.md) · [实现状态](../status.md)
 
 本文定义 Org 解析子集、统一节点索引、原始记录/索引隔离、异步更新、覆盖状态、全量重建、检索与性能约束。业务语义与字段规则见 [data-model.md](data-model.md)。
 

@@ -109,6 +109,22 @@ for path in normative:
         if m:
             problems.append(f'{rel(path)}:{line_no}: forbidden wording "{m.group(0)}"')
 
+
+# Headings must be separated from preceding content by a blank line.
+for path in all_md:
+    if is_ignored(path):
+        continue
+    lines = open(path, encoding='utf-8').read().split('\n')
+    in_code = False
+    for i, line in enumerate(lines):
+        if line.strip().startswith('```'):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if line.startswith('#') and i > 0 and lines[i-1].strip() != '':
+            problems.append(f'{rel(path)}:{i+1}: heading not preceded by blank line')
+
 # Decision references exist.
 dec_text = open(os.path.join(DESIGN, 'decisions.md'), encoding='utf-8').read()
 decision_ids = set(re.findall(r'^### D(\d+)', dec_text, re.M))
@@ -121,13 +137,47 @@ for path in all_md:
             if m.group(1) not in decision_ids:
                 problems.append(f'{rel(path)}:{line_no}: unknown decision D{m.group(1)}')
 
-# Requirement coverage in status.md.
+
+# Requirement entries must have both spec and acceptance links.
 req_text = open(os.path.join(DESIGN, 'requirements.md'), encoding='utf-8').read()
-status_text = open(os.path.join(DESIGN, 'status.md'), encoding='utf-8').read()
 reqs = sorted(set(re.findall(r'\b((?:R-[A-Z]+-\d{2})|(?:NFR-\d{2}))\b', req_text)))
+for rid in [r for r in reqs if r.startswith('R-')]:
+    pat = re.compile(r'- \*\*' + re.escape(rid) + r'[^*]*\*\*(.*?)(?=\n\n|\n- \*\*R-|\n### |\n## |\Z)', re.S)
+    m = pat.search(req_text)
+    if not m:
+        problems.append(f'requirements.md: cannot parse entry for {rid}')
+        continue
+    block = m.group(1)
+    if '*规范*' not in block:
+        problems.append(f'requirements.md: {rid} missing 规范 link')
+    if '*验收*' not in block:
+        problems.append(f'requirements.md: {rid} missing 验收 link')
+
+# Every decision entry must link to a spec location.
+for m in re.finditer(r'<a id="d(\d+)"></a>\s*### D(\d+)[^\n]*\n(.*?)(?=\n<a id="|\n## |\Z)', dec_text, re.S):
+    if '规范位置' not in m.group(3):
+        problems.append(f'decisions.md: D{m.group(2)} missing 规范位置 link')
+
+# Requirement coverage in status.md.
+status_text = open(os.path.join(DESIGN, 'status.md'), encoding='utf-8').read()
 for r in reqs:
     if r not in status_text:
         problems.append(f'status.md: missing requirement row for {r}')
+
+
+# Workflow docs must declare related requirements.
+for path in all_md:
+    if '/workflows/' in path.replace(os.sep, '/') and not is_ignored(path):
+        if '关联需求：' not in open(path, encoding='utf-8').read():
+            problems.append(f'{rel(path)}: missing 关联需求 declaration')
+
+# Key glossary terms should be defined.
+glossary = os.path.join(DESIGN, 'glossary.md')
+if os.path.exists(glossary):
+    gtext = open(glossary, encoding='utf-8').read()
+    for term in ['occurrence ID', 'NEXT', 'AVAILABLE_FROM', 'CONTEXTS', 'ARCHIVE', 'A1–A3', 'nodeSeq', 'Saved', 'Live', 'Record', 'SourceRef', '覆盖状态']:
+        if term not in gtext:
+            problems.append(f'glossary.md: missing term {term}')
 
 if problems:
     print(f'DOCS CHECK FAILED: {len(problems)} problem(s)')

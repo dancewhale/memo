@@ -1,6 +1,6 @@
 # 技术规范：Emacs 交互与可编程扩展
 
-[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [文档与写入](documents.md) · [协议](protocols.md) · [用户使用指南](../../USAGE.md)
+[核心总体架构](../core.md) · [决策登记表](../decisions.md) · [需求基线](../requirements.md) · [文档与写入](documents.md) · [协议](protocols.md) · [用户使用指南](../../USAGE.md) · [实现状态](../status.md)
 
 本文定义 Emacs 侧交互职责、工作情境、视图行为、确认展示、扩展方式与 Eglot 适配边界。具体按键与命令速查见 [docs/USAGE.md](../../USAGE.md)。
 
