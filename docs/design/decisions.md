@@ -110,7 +110,7 @@
 - **状态**：已被 [D33](#d33) 取代 · **确认日期**：2026-12-22
 - **原决定**：后端先用 Python 快速验证，稳定后再评估部分迁移 Go。
 - **取代说明**：D33 改为后端从验证阶段起使用 Go。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[core.md](core.md)。
 
 <a id="d33"></a>
 
@@ -119,7 +119,7 @@
 - **状态**：生效 · **确认日期**：2026-12-24
 - **决定**：后端从验证阶段起使用 Go。现有实现不约束目标设计，仓库代码均可重写；现有 Elisp 只作参考，不复用代码。技术架构确定后再评估哪些 Go 代码值得抽取或重构。
 - **取代**：D03。
-- **规范位置**：[backend.md](technical/backend.md)。
+- **规范位置**：[backend.md](technical/backend.md#1-总体结构)。
 
 <a id="d34"></a>
 
@@ -128,7 +128,7 @@
 - **状态**：生效 · **确认日期**：2026-12-24
 - **决定**：细化 D02。Elisp 负责交互式工作流、工作空间、视图和 Org 原生编辑；Go 负责信息模型、业务规则、查询与聚合、复杂数据处理、外部数据适配和后台自动化。
 - **未决**：接口粒度与反向调用机制见[开放问题](open-questions.md)。
-- **规范位置**：[interaction.md](technical/interaction.md)。
+- **规范位置**：[interaction.md](technical/interaction.md#1-职责分工)。
 
 <a id="d35"></a>
 
@@ -137,7 +137,7 @@
 - **状态**：生效 · **确认日期**：2026-12-24
 - **决定**：Elisp 可自由组合任务树、日志查询等基础能力，也可直接获取任务上下文等组合结果。两类接口共享业务规则，返回值不绑定具体页面布局。仅在复用价值明确、计算复杂或有一致性要求时按需增加组合能力。
 - **验收**：基础日志查询与组合接口在同一数据版本和筛选范围下返回一致的日志 ID 与直接归属；子项目直属日志只出现一次。调整视图布局无需改动 Go 接口。
-- **规范位置**：[interaction.md](technical/interaction.md)。
+- **规范位置**：[interaction.md](technical/interaction.md#1-职责分工)。
 
 <a id="d36"></a>
 
@@ -146,7 +146,7 @@
 - **状态**：生效 · **确认日期**：2026-12-24
 - **决定**：操作系统负责 Go 服务的启动、停止和重启。Emacs Daemon 作为主要客户端独立连接；Emacs 退出时不停止 Go，连接失败时也不自行启动 Go。
 - **后续**：通信协议见 D120、D121，服务管理与断线恢复见 D122，LSP 端点见 D123，规范见 [protocols.md](technical/protocols.md)。
-- **规范位置**：[backend.md](technical/backend.md)。
+- **规范位置**：[backend.md](technical/backend.md#2-配置与运行)。
 
 <a id="d37"></a>
 
@@ -155,7 +155,7 @@
 - **状态**：生效 · **确认日期**：2026-12-24
 - **决定**：Go 管理文档会话和版本，可在 Emacs 未运行时独立修改 Org 文件。对 Emacs 已打开的文档，Go 基于同步版本提出局部修改，由 Emacs 校验并应用到 Buffer；对确认未打开的文档，Go 可直接修改磁盘原文。
 - **相关**：D38、D46、D47。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#1-写入责任分工)。
 
 <a id="d38"></a>
 
@@ -164,7 +164,7 @@
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：打开文档和重连时同步完整 Buffer，日常编辑发送增量，无法可靠表达增量时回退到全文。Go 按需解析当前快照并缓存，内容变化后旧解析结果失效。保存后更新持久化索引。
 - **验证**：优先验证 Eglot；业务请求是否共用 LSP 会话另行讨论。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#22-生命周期接口)。
 
 <a id="d39"></a>
 
@@ -174,7 +174,7 @@
 - **决定**：Emacs 通过 LSP 同步文档、接收编辑请求，通过独立的 Memo RPC 会话调用业务能力。两类接口共享 Go 进程内的文档服务和领域服务。业务连接的建立与使用不依赖 LSP 初始化或当前 Buffer。
 - **协议**：业务协议编码与传输方式见 D120。
 - **端点**：LSP 端点发现与连接方式见 D123。
-- **规范位置**：[interaction.md](technical/interaction.md)。
+- **规范位置**：[protocols.md](technical/protocols.md#1-总体约束)。
 
 <a id="d40"></a>
 
@@ -193,7 +193,7 @@
 - **决定**：首版沿用标准 LSP 消息。Go 文档服务在每次 `didOpen` 时建立新的打开批次，按连接、文档 URI、打开批次及版本识别 Live 快照。编辑和保存沿用当前批次。关闭文档或连接断开时使相应批次失效，取消关联任务并丢弃迟到的旧结果。
 - **理由**：重开后版本号可能复用。Go 内部批次可隔离已绑定旧文档的任务，同时避免为此修改 Eglot 的标准同步消息。首版暂不引入额外的文档会话 ID 协议（D104）。
 - **验证结果**：专项实验确认，标准回写仅校验 URI 和版本，重开至相同版本后旧批次编辑仍会被 Eglot 接受；标准 LSP 也没有客户端可用的会话标识。内部批次无法覆盖首次迟到的业务请求和在途回写，由 D117 增加最小文档会话令牌解决。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#21-会话模型)。
 
 <a id="d106"></a>
 
@@ -205,7 +205,7 @@
 - **恢复**：重新建立文档会话并同步后，按已打开文档协调写入。正常收到 `didClose` 或另行确认文档已关闭且无其他打开者时，按确认未打开处理。单凭连接恢复或等待超时不能确认文件已关闭。
 - **理由**：连接中断时 Emacs 可能仍保留草稿。按文档限制写入可保护这些编辑，同时保留 Go 处理其他文件的能力。
 - **未决**：断线期间关闭文档后的确认方式见[开放问题](open-questions.md)；Go 重启后的清单上报见 D107。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#5-协作状态与写保护)。
 
 <a id="d107"></a>
 
@@ -216,7 +216,7 @@
 - **边界**：清单提供打开状态，Live 内容与版本由 LSP 提供。两条连接可按任意顺序恢复，后到的清单不得把已同步的同一打开文档退回等待状态。
 - **理由**：以 Emacs 当前持有的 Buffer 为依据，覆盖 Go 停机期间新打开的文件，复用标准 Eglot 文档同步机制。
 - **未决**：清单与并发打开/关闭事件的协调方式见[开放问题](open-questions.md)；清单到达前的写入限制见 D108、D110，协议消息见 D121，多客户端清单保护见 D122。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d108"></a>
 
@@ -227,7 +227,7 @@
 - **原决定**：Go 启动后，在 D107 清单到达前，以 Emacs Daemon 运行状态辅助判断。可靠确认 Daemon 未运行时，Go 可按 D37、D87 独立校验并写入文件。Daemon 正在运行时，暂停写入打开状态尚未确认的文件。无法可靠判断时，对状态未知的 Org 原文保持只读，允许 Saved 查询和派生索引更新。取得清单后按文档状态处理。
 - **理由**：未连接或等待超时也可能是 Emacs 尚未重连或连接异常，均不足以证明 Daemon 未运行。
 - **未决**：协作恢复与独立写入的协调见[开放问题](open-questions.md)。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d109"></a>
 
@@ -239,7 +239,7 @@
 - **边界**：只执行预定义的检测逻辑，不拼接任意 Elisp。调用须设超时且不得自动启动 Emacs。检测失败、超时或 Memo 不可用均不能证明 Daemon 未运行或文件未打开，写入策略按 D110 执行。
 - **理由**：复用手动启动的 Emacs Server 和配套 Elisp 包，无需修改 Eglot、增加常驻检测进程、PID 文件或心跳。日常文档协作和业务调用仍分别使用 LSP 与 Memo RPC。
 - **未决**：检测函数名、返回字段与兼容性规则见[开放问题](open-questions.md)。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d110"></a>
 
@@ -250,7 +250,7 @@
 - **完全失去协作**：两条连接均断开且 `emacsclient` 检测失败时，即使此前知道存在未保存草稿，Go 也可独立读写磁盘。无需证明 Daemon 已退出，无需进程扫描、systemd 检测、PID 文件或运行锁。
 - **写入边界**：独立操作读取最新磁盘原文，按 D87 校验目标状态和版本。旧 Live 请求仍然失效，不得改为磁盘写入或使用失效快照。保留 Emacs 内存中的草稿，后续磁盘冲突交由编辑器和用户处理。协作恢复后按 D105、D107 重新建立文档状态。
 - **理由与影响**：允许热加载、重启组件和独立运行，避免为推断进程状态引入额外机制。接受完全失去协作时与普通外部编辑器相同的文件冲突风险。修订 D106、D108、D109 的写入限制。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d111"></a>
 
@@ -260,7 +260,7 @@
 - **决定**：LSP 与 Memo RPC 均断开、`emacsclient` 仍可达时，若 Memo 包未加载或专用检测函数不可用，Go 通过固定的 Elisp 表达式查询 Emacs 原生 Buffer 的文件访问状态，无需加载 Memo。已打开的文件暂停写入，确认未打开的文件可按 D87 校验后独立写入。原生检测也失败时按 D110 处理。
 - **理由**：重新加载组件时，Emacs 可能仍持有未保存草稿。仅凭 Memo 不可用不能判定协作完全失效。原生检测只提供打开状态，不能替代 LSP 的 Live 快照。
 - **相关**：原生检测的范围与清单有效期见 D112。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d112"></a>
 
@@ -270,7 +270,7 @@
 - **决定**：采用 D111 原生检测时，Go 通过一次 `emacsclient` 调用执行固定 Elisp 表达式，枚举当前 Emacs 实例中所有访问文件的 Buffer，获取文件清单。单目标和批量操作均按本次清单判断各目标的打开状态。操作结束后不跨操作复用，下一次仍需原生检测时重新获取。
 - **理由**：避免批量修改逐个文件启动客户端，也无需把目标路径拼入表达式。可复用 D107 的清单处理逻辑。清单仅反映枚举时的状态，写入前仍须按 D87 校验。
 - **相关**：路径匹配见 D113，间接 Buffer 的识别规则见 D115。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d113"></a>
 
@@ -280,7 +280,7 @@
 - **决定**：将打开文件清单中的本地访问路径与写入目标路径均转为绝对路径并解析符号链接，按真实路径匹配。保留原始访问路径用于展示和定位。路径无法可靠解析时，不得据此认定文件未打开。
 - **范围**：首版覆盖文件及目录的符号链接，不引入基于设备号和 inode 的硬链接识别。真实路径用于当前文件匹配，长期引用仍按 D43 使用稳定 Org ID。
 - **理由**：用户会通过符号链接访问 Org 文件。仅比较路径字符串会漏掉已打开的文档，可能导致 Go 绕过 Buffer 直接写盘。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d114"></a>
 
@@ -290,7 +290,7 @@
 - **决定**：修改已有文件时，若写入目标自身的路径无法解析，拒绝该目标的写入并报告原因。符号链接循环报告路径错误，目标已删除时报告不存在，不自动重建。
 - **清单异常**：单独报告解析失败的清单条目。对每个写入目标，若能确认异常条目与其无关，继续正常校验；若无法排除该条目指向目标，暂停该目标的独立写入。单个路径异常不构成 D110 的完全失去协作。
 - **理由**：保留 D113 对可能已打开文件的保护，同时按 D98 继续处理不受影响的独立目标。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#51-连接与文件状态)。
 
 <a id="d115"></a>
 
@@ -300,7 +300,7 @@
 - **决定**：通过 `buffer-base-buffer` 找到基础 Buffer，普通 Buffer 使用自身。共享基础 Buffer 的间接 Buffer 共用同一文档身份与完整内容。D107 上报和 D112 原生检测均从基础 Buffer 取得文件路径，按 D113 真实路径去重，异常按 D114 处理。
 - **边界**：缩窄只改变当前视图的可见范围。Emacs 分别管理各 Buffer 的光标、缩窄和窗口状态。关闭单个间接 Buffer 不结束仍打开的基础文档会话。
 - **理由**：多个视图共享文本，分别建立文档状态会造成重复登记和版本冲突。间接编辑同步见 D116。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#21-会话模型)。
 
 <a id="d116"></a>
 
@@ -312,7 +312,7 @@
 - **未来目标**：将间接视图的编辑归并到基础 Buffer 的统一增量变更记录，改为日常增量同步。切换时仍须保持单一文档会话、单一递增版本和单一版本流，不得重复或遗漏编辑。
 - **理由**：Eglot 1.24.31 实验表明，克隆的间接 Buffer 会继承 Eglot 状态并各自维护版本，产生重复版本、重复编辑和错误的 `didClose`；非克隆间接 Buffer 的编辑不会触发基础 Buffer 的 Eglot 变更钩子。全文回退可避开跨视图增量位置失配，Go 文档服务仍按标准 LSP 会话和版本工作。
 - **相关**：D38、D103、D104、D105、D115。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#21-会话模型)。
 
 <a id="d117"></a>
 
@@ -324,7 +324,7 @@
 - **边界**：令牌只用于本机 Emacs 与 Go 之间的会话代际识别，不作为安全凭证。不改变标准 `didOpen`、`didChange`、`didClose` 消息和 Go 内部批次。Elisp 通过 Eglot 公开扩展点 `eglot-handle-request` 处理自定义请求，必要的内部接口按 D104 封装在独立适配模块；自定义通知和请求的方法名、字段编码见 D118。
 - **理由**：Eglot 1.24.31 每次 `didOpen` 都将版本归零，`workspace/applyEdit` 只校验 URI 和当前 Buffer 版本；实验确认重开至相同版本后旧批次编辑仍会应用到新文档。标准 LSP 也没有客户端可用的文档会话标识，无法区分延迟到达的旧 Live 请求。
 - **相关**：D88、D102、D104、D105、D116、D118。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#21-会话模型)。
 
 <a id="d118"></a>
 
@@ -339,7 +339,7 @@
 - **补充**（D128）：`memo/applyEdit` 成功响应增加持久化状态字段 `persistence`（`persisted`、`buffer-only`、`save-failed`），应用前校验失败和响应失败原因仍按本条执行。
 - **理由**：实验确认 Eglot 公开扩展点可接收自定义通知和请求，但应用编辑、读取版本、主动发送编辑和强制全文同步缺少等效公开接口。标准 `workspace/applyEdit` 无法携带会话令牌，单文档请求与 D99、D100 的按文档分组一致。
 - **相关**：D99、D100、D101、D103、D104、D116、D117、D119。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#7-memoapplyedit-的应用语义)。
 
 <a id="d119"></a>
 
@@ -359,7 +359,7 @@
 - **内部接口清单**：适配模块依赖并集中维护 `eglot--docver`、`eglot--recent-changes`、`eglot--change-idle-timer`、`eglot--signal-textDocument/didChange`、`eglot--after-change`、`eglot--apply-text-edits` 和 `eglot--managed-mode`。公开接口使用 `eglot-handle-notification`、`eglot-handle-request`、`eglot-managed-mode-hook`、`eglot-managed-p`、`eglot-uri-to-path`、`eglot-path-to-uri`、`eglot-range-region` 和 `eglot-region-range`。加载或启用时检查内部符号存在性，缺失时明确报告不兼容。
 - **理由**：实验确认 Eglot 没有公开的立即发送待处理编辑接口，普通发送只能等待 idle timer；整体撤销后普通增量内容为正向和反向修改，不满足 D101 全文恢复要求；间接 Buffer 原型通过关闭继承 managed mode、标记全文同步和复用基础 Buffer 调度，可得到正确的单版本全文流且关闭视图不发送 `didClose`。
 - **相关**：D101、D103、D104、D116、D117、D118。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#7-memoapplyedit-的应用语义)。
 
 <a id="d120"></a>
 
@@ -374,7 +374,7 @@
 - **补充**（D130）：查询、修改与差异的业务结果（含拒绝、跳过、待确认、失败等）通过正常 `result` 返回；JSON-RPC error 仅用于协议、参数结构、未知方法或内部错误。
 - **理由**：Emacs 31 自带 `jsonrpc.el`，并原生提供 JSON 编解码；临时实验验证 Unix 域套接字配合 `jsonrpc-process-connection` 可完成中文和 emoji 往返、通知、异步超时和标准错误返回。复用标准 JSON-RPC 避免维护自有 S 表达式/EPC 协议栈；Unix 域套接字避免回环端口管理并限制本地访问。
 - **相关**：D36、D39、D102、D104、D107、D110、D121、D125。
-- **规范位置**：[protocols.md](technical/protocols.md)。
+- **规范位置**：[protocols.md](technical/protocols.md#1-总体约束)。
 
 <a id="d121"></a>
 
@@ -388,7 +388,7 @@
 - **边界**：多客户端连接各自独立完成握手和上报；多客户端打开清单的合并保护规则见 D122。
 - **理由**：JSON-RPC 2.0 没有标准握手、版本协商和取消方法，显式消息可避免不兼容连接进入业务调用，并使 D107 的打开文件保护在业务请求前生效；默认等待值与客户端超时留有间隔。
 - **相关**：D36、D39、D102、D107、D110、D120、D122。
-- **规范位置**：[protocols.md](technical/protocols.md)。
+- **规范位置**：[protocols.md](technical/protocols.md#3-memo-rpc-连接生命周期)。
 
 <a id="d122"></a>
 
@@ -401,7 +401,7 @@
 - **多客户端清单**：Go 按 Memo RPC 连接保存打开文件声明。每次某连接发送 `memo/reportOpenFiles` 替换该连接此前清单；连接断开时移除该连接清单。文件打开和保护集合取以下来源的并集：所有仍连接客户端的打开清单、所有活跃 LSP 文档会话和状态未知的文档；D110/D111 的原生检测结果仅在对应操作时参与判断。任一来源认为文件已打开或状态未知时不得独立写盘，只有所有来源均确认未打开时才允许独立校验写入。D107 的“后到清单不得把已同步文档退回等待状态”继续成立，已有就绪 Live 快照不被清单覆盖。多个客户端同时编辑同一文件时的 Live 会话选择和 LSP/RPC 连接关联见[开放问题](open-questions.md)。
 - **理由**：显式用户服务保持 Go 生命周期独立于 Emacs；统一套接字规则避免端口和服务发现机制，失效套接字检查防止误删运行中的服务；断线不排队可避免旧请求在重连后误执行；多客户端清单取并集保守保护所有已打开文件。
 - **相关**：D36、D39、D107、D110、D111、D112、D120、D121、D123。
-- **规范位置**：[protocols.md](technical/protocols.md)。
+- **规范位置**：[protocols.md](technical/protocols.md#2-套接字与服务管理)。
 
 <a id="d123"></a>
 
@@ -413,7 +413,7 @@
 - **LSP 连接语义**：Go 的 LSP 监听套接字接受多个客户端连接。每个 LSP 连接独立维护初始化、文档生命周期、打开批次和文档会话令牌（D105、D117）。Eglot 发送 `shutdown`、`exit` 时只结束当前 LSP 会话和连接，不退出 Go 服务，也不影响其他 LSP 客户端和 Memo RPC 连接。Go 重启后由 Eglot 按标准方式重新连接并发送 `didOpen`（D107）。
 - **理由**：临时实验确认 Eglot 可通过上述公开 CONTACT 形式连接 Unix 域套接字上的模拟 LSP 服务，完成 `initialize`、`initialized`、`didOpen` 和 `shutdown`，无需修改 Eglot。独立 Unix 套接字符合 D39 的连接分离边界，并避免端口分配、端口发现和额外访问面。
 - **相关**：D36、D38、D39、D104、D105、D107、D117、D120、D122、D124。
-- **规范位置**：[protocols.md](technical/protocols.md)。
+- **规范位置**：[protocols.md](technical/protocols.md#4-lsp-端点)。
 
 <a id="d124"></a>
 
@@ -423,6 +423,7 @@
 - **决定**：Go 后端保持单进程，按 transport、document、index、domain、app/operation、storage、adapter 划分模块与依赖方向；核心领域和数据接口不依赖 transport、Elisp、Eglot 或具体存储；Org 原文和领域原始记录为权威，索引是可重建派生数据。实施按 S1–S5 验证切片推进。
 - **理由**：单进程和清晰包边界符合个人使用规模；将协议、文档会话、索引与领域规则分离，避免旧实现耦合；先验证跨进程协议与只读闭环，再验证写入协作。
 - **规范位置**：[backend.md](technical/backend.md#1-总体结构)
+- **规范位置**：[backend.md](technical/backend.md#1-总体结构)。
 
 <a id="d125"></a>
 
@@ -432,6 +433,7 @@
 - **决定**：Go JSON-RPC 底层采用 `sourcegraph/jsonrpc2 v0.2.5`，由 `internal/jsonrpc` 封装通知有序、请求并发、取消、串行响应与消息上限（默认 16 MiB）；保持 Go 1.23.4 基线。配置优先级为参数 > 环境变量 > XDG 默认路径。S1 提供双 Unix 套接字、`memo/initialize`、`memo/reportOpenFiles`、`memo/cancel` 与最小 LSP 子集（UTF-32、增量同步、保存、`shutdown`/`exit` 仅结束当前连接）。
 - **理由**：复用成熟 JSON-RPC 库与标准 LSP 消息，避免自建协议层；S1 只验证骨架，不混入业务。
 - **规范位置**：[protocols.md](technical/protocols.md)、[backend.md](technical/backend.md)
+- **规范位置**：[protocols.md](technical/protocols.md#1-总体约束)。
 
 <a id="d126"></a>
 
@@ -441,6 +443,7 @@
 - **决定**：新建 `internal/org` 带 UTF-8 字节偏移的 Org 子集解析器（标题、TODO/PROJ、属性抽屉、规划行、LOGBOOK、链接、关键字与块边界，块内 `*` 不当作标题）；`internal/index` 定义存储接口并提供 Memory/SQLite 实现；以文件为单位事务替换索引，增量与全量重建逻辑等价，解析失败保留旧索引并标记过期。
 - **理由**：解析独立于存储与 Emacs，输出源码精确定位；统一节点索引支持跨文件查询且可重建。
 - **规范位置**：[indexing.md](technical/indexing.md)、[data-model.md](technical/data-model.md)
+- **规范位置**：[indexing.md](technical/indexing.md#2-org-解析器)。
 
 <a id="d127"></a>
 
@@ -450,6 +453,7 @@
 - **决定**：`internal/document` 以文档会话令牌隔离打开批次，保存不可变 Live 快照（令牌、路径、版本、SHA-256、完整文本、恢复等待状态），提供 LSP 生命周期接口、版本等待/取消、原版本解析缓存与保存事件；解析按快照版本惰性缓存，文档服务锁内不做领域解析。
 - **理由**：跨连接迟到请求与在途回写需令牌隔离；不可变快照保证并发查询一致性。
 - **规范位置**：[documents.md](technical/documents.md#2-文档会话与-live-快照)
+- **规范位置**：[documents.md](technical/documents.md#2-文档会话与-live-快照)。
 
 <a id="d128"></a>
 
@@ -459,6 +463,7 @@
 - **决定**：领域操作采用只读 `Check`/`Compare`/`Plan` 生成源码保留式字节编辑；文档服务统一换算 LSP UTF-32 位置或未打开文件原子替换；应用层负责 Saved→Live 重试/确认、批量分组/部分成功与跨文件保存汇总；结果由类别、稳定原因码与持久化状态组成；`memo/applyEdit` 回报持久化状态并在失败回滚后触发全文恢复等待。
 - **理由**：业务规则、文档协调与编排分层，保证写前校验、只写一次、草稿保留与可回滚。
 - **规范位置**：[documents.md](technical/documents.md)、[protocols.md](technical/protocols.md#53-修改批量与差异)
+- **规范位置**：[documents.md](technical/documents.md#4-修改绑定与写前校验)。
 
 <a id="d129"></a>
 
@@ -468,6 +473,7 @@
 - **决定**：原始数据根（`records/<domain>/<id>.json`、`blobs/sha256/`）与派生索引根（代号 SQLite + `active` 指针）分离；原始记录按单记录递增版本原子写入；索引无持久化队列，靠启动/周期扫描与原始记录枚举恢复，按来源版本校验提交并支持后台退避重试；全量重建在新代号完成并追上变化后原子切换；外部适配器在 A1–A3 决策前只固化接口与受控实现。
 - **理由**：索引可丢弃重建、原文保存不受索引故障影响；受控适配边界避免未授权访问。
 - **规范位置**：[indexing.md](technical/indexing.md)、[backend.md](technical/backend.md#3-原始记录与-blob-存储)
+- **规范位置**：[indexing.md](technical/indexing.md#1-权威数据与派生索引)、[backend.md](technical/backend.md#3-原始记录与-blob-存储)。
 
 <a id="d130"></a>
 
@@ -477,6 +483,7 @@
 - **决定**：在 D120–D125 的连接生命周期上定义查询、修改与差异方法（`memo/query/*`、`memo/modify`、`memo/modifyBatch`、`memo/diff`），业务状态放在正常 `result`，JSON-RPC error 仅用于协议/参数/未知方法/内部错误；结果只含类别、原因码与必要数据，不含展示文案；协议版本保持 1。Emacs 由 `memo-rpc.el` 封装。
 - **理由**：避免业务拒绝走协议错误，展示与业务结果解耦。
 - **规范位置**：[protocols.md](technical/protocols.md#5-业务-rpc-方法)
+- **规范位置**：[protocols.md](technical/protocols.md#5-业务-rpc-方法)。
 
 <a id="d131"></a>
 
@@ -485,6 +492,7 @@
 - **状态**：生效 · **确认日期**：2026-12-29
 - **决定**：首批操作 `task.complete` 与 `relation.add` 固定参数、必要前提、比较字段和源码保留编辑语义；未知操作、缺失前提或不匹配按约定拒绝且不写入。
 - **规范位置**：[protocols.md](technical/protocols.md#54-操作字段)
+- **规范位置**：[protocols.md](technical/protocols.md#54-操作字段)。
 
 <a id="d132"></a>
 
@@ -493,6 +501,7 @@
 - **状态**：生效（转项目属性清理部分由 D135 修订） · **确认日期**：2026-12-29
 - **决定**：新增 `task.set-state`（允许状态、`expectedState` 前提、比较字段、仅替换关键字）、`node.promote`（候选写入 KIND、需匹配状态、比较字段）与 `task.convert-project`（校验任务祖先/项目后代，改 KIND/状态并移除 NEXT 等任务专用属性）。
 - **规范位置**：[protocols.md](technical/protocols.md#54-操作字段)
+- **规范位置**：[protocols.md](technical/protocols.md#54-操作字段)。
 
 <a id="d133"></a>
 
@@ -501,6 +510,7 @@
 - **状态**：生效 · **确认日期**：2026-12-29
 - **决定**：新增 `memo/query/relations`、`memo/query/search`、`memo/query/journals`、`memo/query/record`、`memo/query/nodes` 与 `memo/session/list|load|conclude` 的字段与语义；查询结果附带覆盖状态；会话结论保存使用预期版本并在冲突时返回 `saved: false`。
 - **规范位置**：[protocols.md](technical/protocols.md#5-业务-rpc-方法)
+- **规范位置**：[protocols.md](technical/protocols.md#5-业务-rpc-方法)。
 
 <a id="d134"></a>
 
@@ -513,7 +523,7 @@
 - **示例**：`* TODO 候选`（无属性）转正为 task → 写入 `:PROPERTIES:`、`:ID: <uuid>`、`:KIND: task`、`:END:`，正文不变。
 - **反例**：旧方案要求用户先手工补 ID 再转正；D134 起由系统在转正计划内生成并一次确认写入。
 - **相关**：D44、D46、D50、D55、D128、D130、D132、D138。
-- **规范位置**：[数据模型](technical/data-model.md#33-候选转正)。
+- **规范位置**：[data-model.md](technical/data-model.md#33-候选转正)。
 
 <a id="d135"></a>
 
@@ -523,7 +533,7 @@
 - **规则**：`task.convert-project` 原地移除整行 `NEXT` 与 `AVAILABLE_FROM` 属性（含行尾换行符），保留其他属性与源码其余部分；重复转换仍按 `already-done` 处理。
 - **理由**：`NEXT` 与 `AVAILABLE_FROM` 只属于任务状态流；项目不参与这些语义，保留会造成无效属性或误导查询。
 - **相关**：D53–D55、D88、D132。
-- **规范位置**：[数据模型](technical/data-model.md#34-任务层级与转项目)。
+- **规范位置**：[data-model.md](technical/data-model.md#34-任务层级与转项目)。
 
 <a id="d136"></a>
 
@@ -535,7 +545,7 @@
 - **判断**：继续使用 `CREATED` 作为创建时间字段。
 - **迁移**：旧工作日志/日记的导入策略仍未决定（见开放问题，D139 仅确定新格式不自动迁移旧结构）。
 - **相关**：D04、D06、D56–D60、D69–D75、D133。
-- **规范位置**：[数据模型](technical/data-model.md#62-日期分类)。
+- **规范位置**：[data-model.md](technical/data-model.md#62-日期分类)。
 
 <a id="d137"></a>
 
@@ -546,7 +556,7 @@
 - **A2 检索与外发**：仅允许用户显式选材；Agent 不能主动查询全库、不能自动发送任何内容到远程模型或向量服务；材料外发前保持人工选择。若未来开放自动检索/外发，需单独决策修订。
 - **A3 写入与命令**：所有 AI 提议的文件修改必须先生成预览并由用户确认；系统命令执行默认关闭，不授予 AI 任何命令执行权限。独立写安全仍遵循 D87–D115。
 - **相关**：D76、D129、D133、`internal/app/ai.go`、`internal/storage/session`。
-- **规范位置**：[AI 集成](technical/integrations.md#3-授权与安全边界)。
+- **规范位置**：[integrations.md](technical/integrations.md#3-授权与安全边界)。
 
 <a id="d138"></a>
 
@@ -558,7 +568,7 @@
 - **完成事件身份**：每个完成事件生成稳定 occurrence ID（UUID）。`task.complete` 以及 `task.set-state` 切换到 `DONE` 时，在节点 `:LOGBOOK:` 中追加 `- State "DONE" from "<原状态>" [<Org 时间戳>] :MEMO_COMPLETION_ID: <uuid>`（无抽屉时创建），解析器提取该 ID，时间线完成事件以 `occurrenceId`/`key` 返回并用于去重。旧记录没有该 ID 时继续按既有状态历史/`CLOSED` 回退键派生稳定键；回退事件不写回源文件。
 - **归档过滤**：带 `:ARCHIVE:` 标签的节点及其后代视为归档节点，默认从活动任务、项目、候选视图与活动完成时间线中排除；数据集、搜索、节点列表、记录内容与历史查询仍可见，不重写源文件。
 - **相关**：D11–D13、D22–D24、D42、D48、D51、D56–D58、D67、D72–D75、D132、D133。
-- **规范位置**：[数据模型](technical/data-model.md#52-状态next日期优先级场景与归档)、[完成事件](technical/data-model.md#63-完成事件)。
+- **规范位置**：[data-model.md](technical/data-model.md#52-状态next日期优先级场景与归档)、[完成事件](technical/data-model.md#63-完成事件)。
 
 <a id="d139"></a>
 
@@ -567,7 +577,7 @@
 - **状态**：生效 · **确认日期**：2026-12-30
 - **首版策略**：不自动迁移存量 Org 文件。索引只把已携带新约定 `ID`/`KIND` 等结构的记录纳入对应领域视图；旧格式内容按普通节点保留。后续如需批量补写 ID/`KIND` 或格式转换，另行提供显式迁移工具与决策，不在启动或后台扫描中隐式改写源文件。
 - **相关**：D42、D46、D126、D134、D136。
-- **规范位置**：[数据模型](technical/data-model.md#1-org-数据载体)。
+- **规范位置**：[data-model.md](technical/data-model.md#1-org-数据载体)。
 
 ## 3. 信息模型、身份与内容范围
 
@@ -577,7 +587,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：以文件为增量更新单位，所有 Org 标题（含普通分组和小节）统一索引为 Node。类型、属性、物理层级和显式关系保留在索引中，业务层据此解释任务、项目和日志。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#3-业务类型kind)。
 
 <a id="d42"></a>
 
@@ -585,7 +595,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：所有 Org 标题都有索引内部的 NodeID，重建时允许变化。业务对象和长期引用以原文中的 Org ID 保持身份。普通标题可按需获得 Org ID，无需改变业务类型。扫描只读，不自动补写 ID。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#2-节点文件与身份)。
 
 <a id="d43"></a>
 
@@ -593,7 +603,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：扫描以规范化路径和内容哈希发现新增、修改与删除。文件可按需拥有稳定的文件级 Org ID，用于长期引用和恢复移动后的文件身份；普通文件不强制补写 ID。复制文件产生新文件时，重复的稳定 ID 必须报告冲突，不能静默合并。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#2-节点文件与身份)。
 
 <a id="d44"></a>
 
@@ -602,7 +612,7 @@
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：文件是文档容器，标题是其中的 Org Node，不创建虚拟文件根节点。应用层使用带来源类型的 SourceRef 表示文件、节点或片段，以统一预览、选择和选材。来源身份遵循 D42、D43。
 - **未决**：具体引用格式与片段范围规则见[开放问题](open-questions.md)。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#23-引用与快照)。
 
 <a id="d45"></a>
 
@@ -610,7 +620,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：临时 Selection 绑定会话、版本和精确范围，来源变化时提示重新选择或明确使用快照，不静默移动或扩大范围。长期 Reference 通过稳定 Org ID 指向文件或节点，追踪对象身份；还原过去内容另存 Snapshot。没有稳定 ID 的节点在用户确认长期引用时可补写 ID。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#23-引用与快照)。
 
 <a id="d46"></a>
 
@@ -618,7 +628,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-25
 - **决定**：创建需要稳定身份的对象或确认长期引用时，复用文件或标题已有的唯一 Org ID；缺失时按 D37 局部写入。扫描、浏览和临时选材不触发补写。写入 Buffer 后可在当前工作流使用，保存前标记为待持久化。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#22-身份规则)。
 
 <a id="d47"></a>
 
@@ -626,7 +636,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：建立长期引用时，Go 可校验并写入确认未打开的文件；已打开且原本无修改的 Buffer 由 Emacs 应用修改，确认版本匹配且无其他编辑后自动保存。已有草稿的 Buffer 保持未保存，用户可显式保存相关文档。引用两端必要修改都保存成功后才报告已持久化。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[documents.md](technical/documents.md#9-跨文件保存与按需-id-补写)。
 
 <a id="d48"></a>
 
@@ -635,7 +645,7 @@
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：优先读取节点自身的 KIND，不继承父节点的业务类型。未声明 KIND 的 TODO 按 D50 处理。Org ID 只表示身份。目录、文件名和标签可辅助工作流填写默认值，扫描时不单凭这些信息判定类型。
 - **相关**：D55。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#3-业务类型kind)。
 
 <a id="d49"></a>
 
@@ -643,7 +653,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：每个 Org Node 至多有一个业务 Kind。搜索、引用和 AI 选材等跨类型能力使用 SourceRef。任务状态、项目规则等专属语义由该 Kind 定义。复习、批注和问题关联等可复用能力由独立业务对象引用节点，不改变 Node 的 Kind。无需预建通用 Capability 框架。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#3-业务类型kind)。
 
 <a id="d50"></a>
 
@@ -651,7 +661,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：有任务类 Org TODO 状态但未声明 KIND 的标题可作为任务候选查询；项目关键字 PROJ 例外（D54）。用户确认后，系统在原节点写入 `KIND: task`，复用或补写稳定 Org ID。候选不自动进入正式任务列表和项目任务汇总。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#3-业务类型kind)。
 
 <a id="d56"></a>
 
@@ -659,7 +669,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：索引保存节点直接正文、物理层级和原文位置。业务接口按需提供 Direct（当前节点正文）、Record（当前记录及普通下级小节，排除独立业务记录）和 Subtree（完整物理子树）。Record 可由多个不连续片段组成，选择和 AI 选材必须显示实际范围。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#4-内容范围与-record-边界)。
 
 <a id="d57"></a>
 
@@ -667,7 +677,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：每个业务 Kind 明确是否形成独立 Record 边界。默认 Project、Task、Worklog、Journal、Question 形成边界；普通节点、仅有 Org ID 的节点和任务候选不形成边界。Note 和 Judgment 的边界分别见 D58、D67。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#4-内容范围与-record-边界)。
 
 <a id="d58"></a>
 
@@ -675,7 +685,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：声明 `KIND: note` 的笔记形成独立 Record 边界。工作日志中的实验结论、日记片段和任务方案等可保留原类型与归属，通过 SourceRef 参与检索、关联、复习和选材。给普通小节补写稳定 ID 不改变父记录的内容范围。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#4-内容范围与-record-边界)。
 
 ## 4. 任务与项目
 
@@ -685,7 +695,7 @@
 
 - **状态**：生效（Org 状态标记见 D54、D55） · **确认日期**：2026-12-23
 - **决定**：项目本身不维护独立的任务状态，不执行项目级完成、暂停等状态转换。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d14"></a>
 
@@ -693,7 +703,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：子项目与顶层项目一样，可独立查看、筛选和直接关联工作日志；普通分组仍可用于整理 Org 大纲。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d15"></a>
 
@@ -701,7 +711,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：项目可记录整体交付期限，不必把同一日期逐条填到下属任务，也不因此增加项目状态。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#52-状态next日期优先级场景与归档)。
 
 <a id="d16"></a>
 
@@ -709,7 +719,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：可分别表达整个项目、子项目和具体任务的重要程度；项目优先级不覆盖下属条目明确设置的优先级。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#52-状态next日期优先级场景与归档)。
 
 <a id="d17"></a>
 
@@ -717,7 +727,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：最早可做日期表达任务最早可开始的日期，与计划执行日期、截止日期分开。项目和子项目不设最早可做日期，也不通过项目日期统一推迟下属任务。不要求记录或查询实际开工时间，系统不据此推导 Next 或可执行状态。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#52-状态next日期优先级场景与归档)。
 
 <a id="d18"></a>
 
@@ -725,7 +735,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：不自动改写任一日期；冲突期间任务仍不可执行，直到最早可做日期到来。系统明确提示冲突。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#52-状态next日期优先级场景与归档)。
 
 <a id="d19"></a>
 
@@ -733,7 +743,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：父任务可由使用者直接标记为 Next 并设为 DOING；子任务未完成时父任务也可同时处于 DOING。父子状态独立，不自动改写。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d20"></a>
 
@@ -741,7 +751,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：完成时提示仍有未完成子任务，但不自动更改子任务状态；父任务 DONE 不代表整棵任务树都完成。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d21"></a>
 
@@ -749,7 +759,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：父任务状态始终由使用者单独维护。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d22"></a>
 
@@ -757,7 +767,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：Org 大纲排列顺序不形成执行依赖；只有显式依赖才规定先后。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d24"></a>
 
@@ -765,7 +775,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：系统不自动选择 Next、不计算可执行或阻塞状态，也不根据日期、依赖或层级增删、替换 Next。日期冲突仍按 D18 明确提示。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#52-状态next日期优先级场景与归档)。
 
 <a id="d25"></a>
 
@@ -773,7 +783,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：直接浏览 `gtd.org` 中的任务列表，依据紧急程度或截止时间手动选择。新视图需清楚呈现任务及相关信息，不自动替使用者排序或决定。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[workflows/tasks.md](workflows/tasks.md)。
 
 <a id="d26"></a>
 
@@ -781,7 +791,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：紧急任务即使截止较远，也可优先于截止临近但不太紧急的任务。此规则指导使用者选择，不触发系统自动排序。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[workflows/tasks.md](workflows/tasks.md)。
 
 <a id="d51"></a>
 
@@ -789,7 +799,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：正式任务可位于任意纳入管理的 Org 文件。快速创建默认写入 Inbox，候选转正默认留在原处。任务视图集中查询，允许无项目任务，之后可用 Refile 整理。父任务与项目归属从当前物理大纲推导。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d52"></a>
 
@@ -798,7 +808,7 @@
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：从正式任务的物理父节点向上查找，跳过所有非 Task、Project 节点，包括普通分组、任务候选、笔记、工作日志、日记和长期问题。最近的正式任务为父任务，最近遇到的是项目时直属该项目；找不到两者时任务独立。
 - **边界**：此规则只计算任务层级，不改变日志直接归属、问题关联或选材范围。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#51-项目与任务)。
 
 <a id="d53"></a>
 
@@ -806,7 +816,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：正式任务的后代中不能出现项目，即使中间隔着普通标题或其他业务节点。扫描发现违规结构时保留原文并报告位置，不自动改写或重挂项目。提供任务转项目和 Refile 整理能力。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#34-任务层级与转项目)。
 
 <a id="d54"></a>
 
@@ -815,7 +825,7 @@
 - **状态**：生效 · **确认日期**：2026-12-26
 - **决定**：在原节点将 KIND 改为 project，将原 TODO 状态替换为 Emacs 中注册的 Org TODO 关键字 `PROJ`。保留稳定 ID、正文、子树、历史记录和既有引用。PROJ 标识项目，项目不参与任务状态流转。
 - **相关**：D55；任务专用属性清理规则见 D135。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#34-任务层级与转项目)。
 
 <a id="d55"></a>
 
@@ -823,7 +833,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：正式项目使用 `KIND: project`，正式任务使用 `KIND: task`。未声明 KIND 的 PROJ 只作为项目候选，即使已有 Org ID 也不自动转正。TODO 状态与 KIND 冲突时保留显式类型并报告冲突。通过 Org 原生命令切换状态不会自动转换业务类型。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#3-业务类型kind)。
 
 <a id="d71"></a>
 
@@ -832,7 +842,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：沿用后代任务工作日志汇总规则。阅读汇总日志时可在原位置展开其中的 Judgment。首版不单列后代任务的判断，也不把日志之外的独立判断自动纳入父任务进度。
 - **相关**：选材范围按 D67；是否默认展开留待交互设计。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[workflows/tasks.md](workflows/tasks.md#父任务汇总)。
 
 ## 5. 记录归属、关系与渐进思考
 
@@ -842,7 +852,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：移动任务后，旧日志随任务进入当前项目和父任务的汇总；不保留日志发生时的项目或祖先快照。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#61-工作日志)。
 
 <a id="d13"></a>
 
@@ -850,7 +860,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：一条工作日志最多有一个直接归属：某个任务、某个项目，或不关联。项目视图显示直属项目日志及所有后代任务和子项目的日志；父项目汇总子项目日志，但子项目日志不显示为下属任务进度。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#61-工作日志)。
 
 <a id="d23"></a>
 
@@ -859,7 +869,7 @@
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：子项目直接关联的日志在该子项目及所有祖先项目的汇总视图中各显示一次，直接归属不变；移动子项目后按当前项目树出现在新的祖先项目汇总中，不改写日志。
 - **相关**：D13。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#61-工作日志)。
 
 <a id="d27"></a>
 
@@ -867,7 +877,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：普通疑问可随手写在日记、工作日志、任务或阅读笔记里，不必先创建或分类。发现值得长期追问时，可把它作为独立的思考中心，跨时间和项目积累材料、观点与判断。任务完成或项目归档不意味着相关问题结束。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#73-问题与判断)。
 
 <a id="d28"></a>
 
@@ -875,7 +885,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：重访问题时既能找回明确关联的材料，也能发现以前遗漏的线索。系统区分两类信息，只有用户确认后候选材料才成为长期关联。动态结果变化不影响已确认的关联。工作日志的直接归属回答“这条进度属于哪项工作”，关联回答“它能帮助我思考哪些问题”。同一条日志可关联多个问题，不改变单一直接归属规则。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#73-问题与判断)。
 
 <a id="d59"></a>
 
@@ -883,7 +893,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：区分结构、语义和派生关系。项目层级、日志直接归属等结构关系由相应领域解释和校验；用户确认的引用、证据等语义关系可统一表达；反向链接、祖先汇总和动态候选按需计算。候选与已确认关联分开展示。每条原始关系只有一个权威来源，统一查询应说明方向、类型和依据。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#71-关系模型)。
 
 <a id="d60"></a>
 
@@ -891,7 +901,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：Org 中的引用、工作日志归属和用户确认的问题关联优先写入 Org 原文。AI 会话、复习和批注等独立业务产生的关系由对应领域保存。统一索引记录每条关系的声明来源，支持从各自原始数据重建。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#71-关系模型)。
 
 <a id="d61"></a>
 
@@ -899,7 +909,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：Emacs 使用 `org-link-set-parameters` 注册关系链接类型。Go 从原文解析类型与目标，索引归声明链接的来源管理。普通 `id:` 链接继续表示普通引用。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#72-语义关系链接)。
 
 <a id="d62"></a>
 
@@ -907,7 +917,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：每种语义关系使用独立的 Org 链接类型，例如 `memo-supports`。Emacs 可按类型配置跳转、样式与导出，Go 按已知链接类型识别语义。前后端采用一致的类型定义；未定义的 `memo-` 类型不能仅凭前缀被认定为已确认语义关系。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#72-语义关系链接)。
 
 <a id="d63"></a>
 
@@ -915,7 +925,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-27
 - **决定**：在 `memo-<关系名>` 链接路径中写明目标来源与地址，例如 `[[memo-supports:id:judgment-001][本次判断]]`。普通 `[[id:…]]` 链接保持原义。首版只支持 `id:` 来源。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#72-语义关系链接)。
 
 <a id="d64"></a>
 
@@ -925,7 +935,7 @@
 - **决定**：首版问题工作流中，记录用 `memo-material-for` 指向长期问题，用 `memo-supports` 或 `memo-counters` 指向某次具体判断。关系只在来源记录声明一次，问题和判断通过反向查询展示关联。事后整理时可一次确认多条历史记录，由系统向选中的来源记录批量补写链接。
 - **修订**：原反例链接名 `memo-counterexample` 由 D66 更名为 `memo-counters`。
 - **相关**：跨文件写入与保存遵循 D37、D46、D47。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#72-语义关系链接)。
 
 <a id="d65"></a>
 
@@ -933,7 +943,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：正式判断由标题自身的 `KIND: judgment` 标识，可在工作日志、日记或长期问题等原文位置创建。随手写下的想法可保留为正文或普通小节；用户可将值得追踪的普通小节原地确认为判断，按 D46 复用或补写稳定 Org ID。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#73-问题与判断)。
 
 <a id="d66"></a>
 
@@ -942,7 +952,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：Judgment 可用零条、一条或多条 `memo-judgment-for` 链接指向 Question。每条关联只在判断中声明，问题端通过反向查询列出历次判断。大纲和工作上下文可辅助创建链接，物理位置本身不产生关联。
 - **同时修订**：D64 的反例链接名称为 `memo-counters`。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#73-问题与判断)。
 
 <a id="d67"></a>
 
@@ -950,7 +960,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：Judgment 的 Record 包含其正文和普通下级小节，按 D56、D57 排除其下其他独立记录。父记录的 Record 排除整个 Judgment 子树，Subtree 仍保留完整物理子树。普通小节原地确认为 Judgment 时，原文留在现场，父记录 Record 范围随之变化。阅读视图可按原文顺序组合父记录与判断，默认是否展开由交互设计确定。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#4-内容范围与-record-边界)。
 
 <a id="d68"></a>
 
@@ -958,7 +968,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：修正错字或澄清原意时，编辑原判断并保留 Org ID。结论或适用条件发生实质变化时，保留旧判断，为新判断分配新的 Org ID。已有证据关系继续指向原判断，用户可另行声明证据对新判断的作用。自动版本历史、判断之间的修订链接和创建新判断的具体交互不在本轮定案。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#73-问题与判断)。
 
 ## 6. 时间线与完成事件
 
@@ -969,7 +979,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：工作日志的发生时间与创建时间分别保留。工作时间线优先按发生时间归类，未记录发生时间时使用创建时间；只知道发生日期时按该日归类，无需补造时刻；两个时间都缺失时保留为日期未知，仍可从任务或搜索入口找回。移动文件、编辑链接和重建索引不改变归类日期。
 - **补充**（D136）：工作日志使用 `OCCURRED`/`CREATED`，时间格式、时区与同日排序见 [data-model.md](technical/data-model.md#62-日期分类)。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#62-日期分类)。
 
 <a id="d70"></a>
 
@@ -977,7 +987,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：手写工作日志按 D69 归类。任务完成记录按完成日期进入时间线，即使没有配套日志也可查看；完成事件与工作日志分别标明类型。其他任务状态变化和 CLOCK 计时首版不单独生成时间线条目。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#63-完成事件)。
 
 <a id="d73"></a>
 
@@ -985,7 +995,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：任务每次进入 DONE 的 Org 状态变更历史条目各表示一条完成事件。Org 原文是权威来源，时间线和索引只派生展示，不另存权威副本。以任务稳定 ID、状态变更时间和原文中的变更序号区分同一任务的多次完成；重新打开后再次完成应产生新事件。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#63-完成事件)。
 
 <a id="d74"></a>
 
@@ -994,7 +1004,7 @@
 - **状态**：已修订 · **确认日期**：2026-12-28
 - **决定**：历史中没有任何进入 DONE 的记录时，满足 D75 且存在有效 `CLOSED` 日期，解析器合成一条完成事件，时间固定为该日期 00:00，不回写 Org 原文。只要有一次进入 DONE 的记录，就只按 D73 派生，不再叠加回退事件。
 - **修订说明**：原规则要求完全没有状态历史，现放宽为历史中没有任何进入 DONE 的记录。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#63-完成事件)。
 
 <a id="d75"></a>
 
@@ -1002,7 +1012,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：仅当前为 DONE 的正式任务可按 D74 回退。取消、重开等情况下，即使保留 `CLOSED` 也不合成完成事件。当前状态限制只用于回退，历史中已有的完成事件仍保留。
-- **规范位置**：[data-model.md](technical/data-model.md)。
+- **规范位置**：[data-model.md](technical/data-model.md#63-完成事件)。
 
 ## 7. 工作情境、续接与工作空间
 
@@ -1012,7 +1022,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：系统能够主动提供信息，但主动程度随工作情境变化。快速记录和专注工作时尽量安静；恢复任务上下文、探索问题、渐进阅读和周期性回顾时可提供更多关联材料与提示。系统不应在所有页面持续推送内容。
-- **规范位置**：[core.md](core.md)。
+- **规范位置**：[interaction.md](technical/interaction.md#2-工作情境与编辑器上下文)。
 
 <a id="d30"></a>
 
@@ -1020,7 +1030,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：用户通过“继续任务”“写日记”“开始回顾”等操作表达目的，无需维护全局工作模式。系统利用当前信息减少重复选择，但不因临时查阅另一份材料自行切换工作情境。
-- **规范位置**：[core.md](core.md)。
+- **规范位置**：[interaction.md](technical/interaction.md#2-工作情境与编辑器上下文)。
 
 <a id="d31"></a>
 
@@ -1028,7 +1038,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-23
 - **决定**：对需要跨天接续的工作，保留足以继续上次工作的现场，不追求复刻整个编辑环境。快速记录、临时查阅等一次性操作通常不需要留下待恢复现场。保存一条记录与保留一次工作现场是两件事。
-- **规范位置**：[core.md](core.md)。
+- **规范位置**：[workflows/resumption.md](workflows/resumption.md)。
 
 <a id="d32"></a>
 
@@ -1037,7 +1047,7 @@
 - **状态**：生效 · **确认日期**：2026-12-24
 - **决定**：采用独立工作空间承载可持续的工作现场。同一项目下的架构设计、交互设计和技术验证等工作可各自切换、恢复，并组合多个信息来源。工作空间的基础组成参考 `activities.el`，即一组 Buffer；是否同时保存窗口布局、选择材料和阅读位置，按工作流需求逐步确认。
 - **相关**：D29–D31。
-- **规范位置**：[core.md](core.md)。
+- **规范位置**：[workflows/workspaces.md](workflows/workspaces.md)。
 
 ## 8. AI 会话与材料
 
@@ -1049,7 +1059,7 @@
 - **决定**：会话领域持久保存用户输入、实际提交材料的来源、顺序、范围和内容，以及原始回复和用户保存的人工结论。原始回复与人工结论分开保留。历史材料用快照或能持久还原内容的不可变版本引用保存，来源链接用于定位当前原文。统一索引从会话原始记录派生，重建索引不能丢失这些记录。
 - **补充**（D129）：原始记录通过 `RawStore` 按单记录递增版本原子写入；AI 会话原始记录为 JSONL 条目加独立版本化人工结论，材料以内容寻址 blob 引用。
 - **补充**（D129、D137）：原始存储格式与记录粒度见 [integrations.md](technical/integrations.md) 与 [backend.md](technical/backend.md#3-原始记录与-blob-存储)；消息字段细化见[开放问题](open-questions.md)。
-- **规范位置**：[integrations.md](technical/integrations.md)。
+- **规范位置**：[integrations.md](technical/integrations.md#1-会话与来源记录)。
 
 ## 9. 索引、存储、一致性与查询
 
@@ -1061,7 +1071,7 @@
 - **决定**：Org 原文和 AI 会话等独立业务原始记录与派生索引分开存放。原始数据可独立备份、迁移和恢复。只要全部必要原始数据和配置完好，就能整体清除并重建派生索引，保留全部已持久化业务事实。各领域可自行选择原始记录格式，Go 后端提供统一查询。
 - **补充**（D129）：原始数据根默认 `${XDG_DATA_HOME:-~/.local/share}/memo`，派生索引根默认 `${XDG_CACHE_HOME:-~/.cache}/memo/index`，均可由命令行或环境变量覆盖；Org 文件保留原路径不复制。
 - **补充**（D129）：目录布局与存储实现已定案，见 [indexing.md](technical/indexing.md#1-权威数据与派生索引)。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#1-权威数据与派生索引)。
 
 <a id="d78"></a>
 
@@ -1069,7 +1079,7 @@
 
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：原始数据保存成功即可确认，无需等待 Go 异步更新派生索引。索引故障不得阻止 Org 原文保存。更新成功后通知相关视图；失败时保留上次成功的索引，标明过期并允许重试。查询应报告已知的过期或不完整状态，包括尚无可用索引的情形。通过查询结果发起修改时，写入前重新校验目标的当前状态和版本。跨文件保存仍按 D47 逐份报告。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#42-触发与兜底)。
 
 <a id="d79"></a>
 
@@ -1079,7 +1089,7 @@
 - **决定**：保存通知和文件监听触发异步更新。Go 启动时及运行期间定期扫描，按 D43 对比文件集合及当前内容哈希与上次成功提交到索引的版本，补做遗漏的新增、修改、移动和删除。待更新任务可直接处理最新的已保存版本，无需依赖持久化队列恢复遗漏通知。只有确认文件已不存在才移除旧索引；目录暂时不可读时保留上次成功结果，按 D78 报告覆盖缺口。
 - **补充**（D129）：扫描间隔默认可配置为 30 秒；首版每次扫描全量计算哈希，实测后再评估元数据捷径。
 - **补充**（D129）：默认扫描间隔 30 秒；哈希读取优化见[开放问题](open-questions.md)。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#42-触发与兜底)。
 
 <a id="d80"></a>
 
@@ -1089,7 +1099,7 @@
 - **决定**：业务记录保存后通知 Go 异步更新索引。Go 启动时及运行期间定期向各领域权威存储枚举记录 ID 和版本，与上次成功索引的记录核对，补做遗漏的新增和修改。只有完整枚举成功并确认记录不存在时，才移除其索引。存储不可用或枚举失败时保留已有结果并按 D78 报告覆盖不完整。首版不依赖持久化变更队列。
 - **补充**（D129）：独立记录版本为单记录递增整数；核对间隔默认可配置为 60 秒。
 - **补充**（D129）：记录版本为单记录递增整数，默认核对间隔 60 秒。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#42-触发与兜底)。
 
 <a id="d81"></a>
 
@@ -1099,7 +1109,7 @@
 - **决定**：Org 文件和独立业务记录的解析可以并发。发布索引时，将版本校验与提交作为一次操作。只有仍对应 Go 最新已知已保存版本的结果可以发布；已被较新版本或确认删除取代的结果一律丢弃，即使较新版本解析失败。此时保留上次成功发布的索引，按 D78 报告过期并允许重试。
 - **补充**（D129）：Org 来源版本为保存内容 SHA-256；索引按来源在事务中提交版本，不设持久化队列。
 - **补充**（D129）：Org 来源版本为内容 SHA-256，索引按来源事务提交；跨服务原子协调见[开放问题](open-questions.md)。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#43-提交版本校验)。
 
 <a id="d82"></a>
 
@@ -1108,7 +1118,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：全量重建在独立的新索引中进行。有可用旧索引时，Saved 查询继续使用旧索引，报告正在重建，并按 D78 报告已知的过期或覆盖缺口；原始数据仍可正常保存。新索引完成构建并追上切换前已知的保存与删除后，再整体切换。重建失败或尚未追上变化时继续使用可用的旧索引；没有可用旧索引时明确报告索引尚未就绪。
 - **相关**：D83。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#6-全量重建与切换)。
 
 <a id="d83"></a>
 
@@ -1117,7 +1127,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：新索引必须覆盖切换前 Go 已知的各来源最新保存版本与确认删除。就绪校验和查询入口切换作为一次协调操作，与 Go 接收变更有明确先后顺序。切换前发现的变化先补齐，可合并同一来源的多次更新；切换后发现的变化交给新索引按常规流程处理。补齐失败时继续使用可用的旧索引，原始数据仍可正常保存；遗漏变化按 D79、D80 核对发现。
 - **补充**（D129）：重建与切换按代号索引和锁内协调实现，见 [indexing.md](technical/indexing.md)。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#6-全量重建与切换)。
 
 <a id="d85"></a>
 
@@ -1126,7 +1136,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：索引服务维护各来源的已索引版本与过期、不可用事实。领域查询服务依据本次查询范围汇总覆盖状态，并与查询结果一起返回。它不承诺具体 UI 呈现；Elisp 可按工作流决定如何显示状态。查询涉及的来源清单语义应准确区分完整与不完整覆盖。
 - **补充**（D129、D130）：后台退避重试与 RPC 覆盖字段已定案，见 [indexing.md](technical/indexing.md) 与 [protocols.md](technical/protocols.md)。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#5-覆盖状态)。
 
 <a id="d86"></a>
 
@@ -1136,7 +1146,7 @@
 - **决定**：文档服务向索引服务交接来源身份、已保存版本标识及变更类型（新增、更新或已确认删除）。索引服务据此读取并解析来源，在提交前按 D81 校验版本仍有效。读取内容与交接版本不匹配时不得以该版本提交，等待或重新获取正确版本。
 - **补充**（D129）：交接通过 `Observe` 观察集合表达，按来源合并到最新所需版本；后台按来源指数退避重试，初版 1 秒起、上限约 60 秒，不受用户修改重试上限约束。
 - **补充**（D129）：交接通过观察集合表达，后台按来源指数退避重试，见 [indexing.md](technical/indexing.md)。
-- **规范位置**：[indexing.md](technical/indexing.md)。
+- **规范位置**：[indexing.md](technical/indexing.md#41-来源与观察)。
 
 <a id="d87"></a>
 
@@ -1145,7 +1155,7 @@
 - **状态**：生效 · **确认日期**：2026-12-28
 - **决定**：查询覆盖状态（D85）只说明查询结果的范围和索引新鲜度，不授权基于结果直接修改原文。领域操作执行修改前，由文档服务校验目标的当前状态与版本并通过版本约束应用修改。校验不通过或当前版本不可用时，不得套用旧查询结果写入，应拒绝或要求刷新后重试。
 - **未决**：跨服务原子协调机制见[开放问题](open-questions.md)。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#4-修改绑定与写前校验)。
 
 <a id="d88"></a>
 
@@ -1155,7 +1165,7 @@
 - **决定**：从查询结果发起普通单目标修改时，请求携带目标身份、来源文档、读取模式和该结果实际依据的文档版本。Live 还须绑定文档会话。请求按操作携带所依赖的业务状态前提，例如完成任务时预期的 KIND 和原任务状态。无需绑定整次查询结果版本。
 - **分工**：Go 领域服务定义所需前提，查询返回相应信息，Elisp 随操作传回。Go 在文档服务提供的当前快照上核对目标身份和业务前提，由文档服务按 D87 校验版本并约束修改的应用。任何必要条件无法确认或不匹配时拒绝写入，业务前提仍成立也不能放宽版本校验。
 - **补充**（D130–D135）：请求编码与首批操作前提见 [protocols.md](technical/protocols.md#54-操作字段)；批量修改范围见 D97。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#41-绑定结构)。
 
 <a id="d89"></a>
 
@@ -1165,7 +1175,7 @@
 - **决定**：旧 Saved 请求因未保存编辑导致版本不符时，拒绝旧请求并自动获取当前 Live 快照。仅在能确认目标相同且目标及操作所依赖的内容未变时，保留原操作意图，基于 Live 会话和版本自动构造新请求。新请求仍须完整通过 D87、D88 校验。
 - **变化处理**：目标标题或相关状态变化时展示变化，用户确认后才可重新发起。若任务已完成，提示已完成，不重复写入。目标已删除、身份不明确或无法取得可靠 Live 快照时拒绝操作。修改仅在原 Buffer 局部应用，保留草稿且不自动保存。
 - **补充**：各操作比较字段见 [protocols.md](technical/protocols.md#54-操作字段)；重试期间再次冲突按 D92 处理。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#62-savedlive-自动重试)。
 
 <a id="d90"></a>
 
@@ -1175,7 +1185,7 @@
 - **决定**：Go 领域服务按具体操作定义判断目标及操作依据是否变化所需的比较范围，可复用 Direct、Record、Subtree 和业务归属规则。同一目标上的不同操作可以依赖不同内容。范围外的变化本身不触发确认，无法确认所需依据未变时不得自动重试。
 - **边界**：比较结果仅用于 D89 的重试判断。目标身份、会话、版本和业务前提仍按 D87、D88 校验。
 - **补充**：具体比较字段见 [protocols.md](technical/protocols.md#54-操作字段)；原版本取得方式见 D91。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#43-按操作比较范围)。
 
 <a id="d91"></a>
 
@@ -1185,7 +1195,7 @@
 - **决定**：首版在操作时由 Go 文档服务按来源和原查询实际读取的版本，从磁盘原文或已有快照缓存按需取得比较依据。仅使用能核实来源和版本的内容，按 D90 所需范围与 Live 快照比较。无需为此保留完整文档历史或随列表返回完整正文。
 - **依据缺失**：无法取得或核实所需的原版本内容时，禁止自动重试。提示刷新或请用户依据可靠的当前内容重新确认，后续新请求仍须遵守 D87–D89。不得用最新索引或其他版本冒充原版本。
 - **后续优化**：若实测表明高频操作的比较成本过高，再评估随查询返回内容摘要。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#44-原版本读取)。
 
 <a id="d92"></a>
 
@@ -1194,7 +1204,7 @@
 - **状态**：生效 · **确认日期**：2026-12-29
 - **决定**：D89 中从 Saved 转入 Live 后自动发起的新请求即为一次自动重试。若再次发生版本冲突，立即停止，保留全部未保存编辑，明确告知用户本次修改未执行及冲突原因。不得等待编辑稳定后继续执行。用户主动重新操作时按新请求处理。
 - **范围**：次数上限适用于上述业务修改，不限制索引更新等后台任务的重试。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#62-savedlive-自动重试)。
 
 <a id="d93"></a>
 
@@ -1203,7 +1213,7 @@
 - **状态**：生效 · **确认日期**：2026-12-29
 - **决定**：Go 在一次业务调用内获取 Live 快照、比较操作依据、判断是否自动重试并执行 D92 的次数限制，向调用方返回结果。Elisp 按版本校验并应用 Buffer 修改、展示结果，不自行重试业务调用。
 - **确认交互**：需要用户确认时，Go 返回需确认的结果及变化信息，结束当前调用。Elisp 展示变化，用户确认后再发起请求。Go 无需等待用户或维护交互步骤。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#62-savedlive-自动重试)。
 
 <a id="d94"></a>
 
@@ -1212,7 +1222,7 @@
 - **状态**：生效 · **确认日期**：2026-12-29
 - **决定**：用户确认后，Elisp 以确认界面所展示的目标、Live 会话、版本及操作依据发起新的业务请求。若同一会话内文档版本已变化，Go 按 D90、D91 比较所展示版本与当前版本。只有确认目标及相关依据未变，才可基于当前版本自动重试。新请求由 Go 独立控制，最多自动重试一次，仍须通过 D87、D88 校验。
 - **变化处理**：相关内容变化时返回新变化并结束调用，要求重新确认。原比较依据不可用时提示刷新或重新确认。任务已完成时提示已完成，不重复写入。目标删除、身份不明、会话失效或当前快照不可靠时拒绝操作。自动重试再次冲突时按 D92 停止。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#63-确认与确认期间变化)。
 
 <a id="d95"></a>
 
@@ -1223,7 +1233,7 @@
 - **已知相关变化**：返回相关字段及变化前后的值。长正文可先返回发生变化的内容范围，按需获取详细差异。
 - **原比较依据不可用**：明确标明无法比较，提供操作所需的当前内容，不把未知解释为未变化。
 - **补充**：接口字段见 [protocols.md](technical/protocols.md)；长正文差异与版本失效按 D96。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#63-确认与确认期间变化)。
 
 <a id="d96"></a>
 
@@ -1233,7 +1243,7 @@
 - **决定**：用户展开详情时，Go 按确认结果指定的来源、范围、原版本和确认版本获取内容，核实两端版本后计算差异。首版复用磁盘原文和已有快照缓存，无需为确认交互专门保留快照。两端均可取得时，即使当前文档已变化，仍展示指定版本间的差异，并提示当前文档已变化。
 - **版本失效**：仅原版本不可用时，明确提示无法还原原差异，允许查看当前内容。确认版本不可用时，提示确认依据已失效并重新获取当前状态。不得以其他版本替代任一端。查看差异不改变 D94 的确认依据。
 - **后续优化**：若实测版本失效频繁，再评估临时保留比较快照。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#63-确认与确认期间变化)。
 
 <a id="d97"></a>
 
@@ -1243,7 +1253,7 @@
 - **决定**：以用户明确选中的目标为准，全选也绑定全选时实际确定的集合。查询刷新不自动纳入新增候选，也不因已选目标退出查询结果而移除它。执行时不得重新运行查询来替换目标集合。
 - **逐项校验**：固定集合只确定操作范围。对已选目标仍须校验当前身份、版本及操作所需的业务前提。目标缺失时报告缺失。批量关联中已有相同关系时跳过重复写入并报告。
 - **相关**：独立目标的部分成功规则见 D98。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#8-批量修改)。
 
 <a id="d98"></a>
 
@@ -1253,7 +1263,7 @@
 - **决定**：在 D97 固定的集合内逐项处理。某项目标缺失、需要确认、校验未通过或写入、保存失败时，继续处理其他独立目标。逐项报告并汇总结果，用户可集中处理待确认项，无需重做成功项。
 - **保存**：跨文件引用沿用 D47，区分已持久化、仅修改 Buffer 和保存失败。仅当引用两端的必要修改都保存成功后，才报告该关联已持久化。
 - **边界**：具有整体业务约束的组合操作由对应领域单独定义执行规则。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#8-批量修改)。
 
 <a id="d99"></a>
 
@@ -1263,7 +1273,7 @@
 - **决定**：Go 按目标所在文档分组，在每份文档的同一快照上逐项校验，仅将可执行项合并为一次文档修改。应用时校验快照版本，版本不符则拒绝该组过期修改并报告冲突。仍按 D97、D98 保留逐项目标和结果。
 - **应用与保存**：确认未打开的文件由 Go 一次修改并保存。已打开文档由 Emacs 在原 Buffer 一次应用，原本干净且无并发编辑时按 D47 保存，已有草稿保持未保存。
 - **相关**：合并修改的撤销范围见 D100。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#8-批量修改)。
 
 <a id="d100"></a>
 
@@ -1272,7 +1282,7 @@
 - **状态**：生效 · **确认日期**：2026-12-29
 - **决定**：以 D99 中一份文档本次合并的全部可执行修改为原子单位。应用前版本不符时拒绝整组修改。应用中途失败时撤销本组已应用的全部修改，保留原有草稿，组内各项均不得报告成功。未打开文件也不得留下部分修改。
 - **保存与范围**：Buffer 整组应用成功后若磁盘保存失败，保留修改并报告保存失败、尚未持久化。其他独立文档按 D98 继续处理，不撤销已成功的其他文档修改。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#8-批量修改)。
 
 <a id="d101"></a>
 
@@ -1282,7 +1292,7 @@
 - **决定**：合并修改期间沿用正常增量同步。发生 D100 的 Buffer 整体撤销后，Emacs 主动同步撤销后的完整 Buffer，包含原有未保存草稿。同一会话内版本继续向前推进，即使文本恢复原样也不复用旧版本号。
 - **恢复条件**：Go 文档服务用全文更新 Live 快照，使旧版本解析结果和修改请求失效。恢复完成前，包括同步失败时，不得执行依赖该文档 Live 快照的修改。
 - **补充**：恢复等待语义见 [documents.md](technical/documents.md#23-恢复等待)；Eglot 触发方式实现细节见[开放问题](open-questions.md)。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#23-恢复等待)。
 
 <a id="d102"></a>
 
@@ -1292,7 +1302,7 @@
 - **决定**：LSP 与业务 RPC 无跨连接顺序保证。Live 查询和修改携带文档会话及目标版本，由 Go 文档服务在业务调用内按需等待，无需额外的同步确认调用。同一会话内，当前版本落后或所需全文恢复尚未完成时有限等待。仅在版本恰好匹配且快照就绪时继续，修改仍须执行写入前校验。
 - **停止条件**：当前版本已超过目标版本或会话已变化时拒绝旧请求。等待支持取消，超时返回同步未完成。等待结束后不得继续执行已取消或已超时的请求。等待同步不消耗 D92 的业务自动重试次数。
 - **时限**：首版默认值与验证要求见 D121。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#3-读取语义与等待)。
 
 <a id="d103"></a>
 
@@ -1302,7 +1312,7 @@
 - **决定**：日常输入允许合并增量并短暂延迟发送。发起依赖当前编辑的 Live 查询或修改前，Emacs 立即通过 LSP 发送相关文档的待同步编辑，取得对应的文档会话和版本后发出业务 RPC。无需等待 LSP 单独确认，跨连接到达顺序由 Go 按 D102 处理。
 - **边界**：Saved 查询无需主动发送待同步编辑。整体撤销仍按 D101 发送完整 Buffer。同步当前版本不改变 D88、D94 绑定的原操作依据。
 - **补充**：主动发送与等待规则见 [documents.md](technical/documents.md#3-读取语义与等待)；Eglot 接入细节见[开放问题](open-questions.md)。
-- **规范位置**：[documents.md](technical/documents.md)。
+- **规范位置**：[documents.md](technical/documents.md#3-读取语义与等待)。
 
 ## 10. 阶段记录
 

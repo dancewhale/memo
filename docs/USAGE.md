@@ -434,7 +434,7 @@ SCHEDULED: <2026-12-30 Wed 09:00> DEADLINE: <2026-12-31 Thu 18:00>
 | 旧格式迁移 | 不自动迁移（D139）；旧 Org 内容只能按普通节点浏览/搜索 |
 | 覆盖状态刷新 | `memo-ui-refresh` 未覆盖覆盖状态 buffer，需重新执行 `M-x memo-ui-coverage` |
 
-### 8.3 未实现 / 当前不可用
+### 8.3 未实现 / 当前不可用（完整状态见 [status.md](design/status.md)）
 
 - 工作空间与中断续接（D31、D32）：无实现。
 - AI 服务商/Agent 适配、显式选材提交入口、Foliole/MCP 材料服务：仅有接口与占位，无可用实现。

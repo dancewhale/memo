@@ -68,4 +68,4 @@
 - 属性、日期、场景、归档、完成事件的精确定义：[data-model.md](../technical/data-model.md)
 - 修改校验、确认与草稿保留：[documents.md](../technical/documents.md)
 - 视图与交互行为：[interaction.md](../technical/interaction.md)
-- 未决问题：[open-questions.md](../open-questions.md)
+- 未决操作细节（Inbox、Refile、依赖表示等）：[open-questions.md](../open-questions.md)
