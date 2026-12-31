@@ -1,6 +1,6 @@
 # Memo 重构原型（Go 后端 + Emacs 前端）
 
-本仓库处于重构原型阶段：Go 单进程后端提供 Memo RPC 与 LSP 双端点，Emacs 侧使用 `jsonrpc.el` 与 Eglot 连接。目标架构与已确认决策见 [docs/design/](docs/design/README.md)，最新决策见 [docs/design/decisions.md](docs/design/decisions.md)。
+本仓库处于重构原型阶段：Go 单进程后端提供 Memo RPC 与 LSP 双端点，Emacs 侧使用 `jsonrpc.el` 与 Eglot 连接。目标架构与已确认决策见 [docs/design/](docs/design/README.md)，最新决策见 [docs/design/decisions.md](docs/design/decisions.md)，实际安装、命令与可用性边界见 [docs/USAGE.md](docs/USAGE.md)。
 
 旧实现（原 Elisp 与 `golib/`）已归档在 [legacy/](legacy/)，不属于新模块。
 
@@ -84,6 +84,7 @@ make test          # go vet + go test ./...
 make race          # go test -race ./...
 make test-elisp    # 需要 Emacs 31.1：运行 adapter / RPC / UI / 端到端集成测试
 make test-all
+make docs-check    # 检查设计文档链接、锚点、禁用措辞与需求覆盖
 MEMO_PERF_FILES=1000 go test ./internal/index -run TestPerfSmoke -v
 ```
 
@@ -93,4 +94,4 @@ MEMO_PERF_FILES=1000 go test ./internal/index -run TestPerfSmoke -v
 
 ## 当前原型范围与待定事项
 
-已实现 S1–S5 原型与 Emacs 交互入口；大量 RPC/操作字段仍标注为原型，正式决策集中在 `docs/design/decisions.md`（D01–D131）。开放问题（A1–A3 授权、工作日志日期字段、Org ID 生成格式、中文搜索索引等）见 [docs/design/open-questions.md](docs/design/open-questions.md)。
+已实现 S1–S5 原型与 Emacs 交互入口；大量 RPC/操作字段仍标注为原型，正式决策集中在 `docs/design/decisions.md`（D01–D139）。当前可用功能、原型限制与已知缺陷见 [docs/USAGE.md](docs/USAGE.md)；开放问题（中文搜索索引、依赖/场景查询展示、多客户端协作等）见 [docs/design/open-questions.md](docs/design/open-questions.md)。

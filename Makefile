@@ -2,7 +2,7 @@ GO ?= go
 EMACS ?= emacs
 BIN := bin/memo
 
-.PHONY: build test race test-elisp test-all clean
+.PHONY: build test race test-elisp test-all docs-check clean
 
 build:
 	mkdir -p bin
@@ -22,6 +22,9 @@ test-elisp:
 	./elisp/test/run-e2e-test.sh
 
 test-all: test test-elisp
+
+docs-check:
+	python3 scripts/check_docs.py
 
 clean:
 	rm -rf bin
