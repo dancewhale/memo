@@ -5,7 +5,7 @@
 
 ;;; Commentary:
 
-;; Initial query/edit commands over memo-rpc:
+;; Initial query/edit commands over memo-api:
 ;; - `memo-ui-tasks' shows formal tasks and allows completing one (D130/D131).
 ;; - `memo-ui-timeline' shows worklogs and completion events.
 ;; - `memo-ui-add-relation' appends a memo relation link from the current
@@ -20,6 +20,7 @@
 (require 'org)
 (require 'org-id)
 (require 'memo-rpc)
+(require 'memo-api)
 (require 'memo-eglot-adapter)
 
 (defvar memo-ui-tasks-buffer "*Memo Tasks*")
@@ -68,37 +69,6 @@
       (if issues
           (format "coverage: %s (%d incomplete)" state (length issues))
         (format "coverage: %s" state)))))
-
-(defun memo-ui--format-timestamp (ts)
-  "Format a model timestamp plist as YYYY-MM-DD[ HH:MM]."
-  (when (and (listp ts) (plist-get ts :year))
-    (let ((base (format "%04d-%02d-%02d"
-                        (plist-get ts :year)
-                        (plist-get ts :month)
-                        (plist-get ts :day))))
-      (if (plist-get ts :hasTime)
-          (format "%s %02d:%02d" base (plist-get ts :hour) (plist-get ts :minute))
-        base))))
-
-(defun memo-ui--planning-date (planning key)
-  "Return the first timestamp date for PLANNING KEY (:scheduled/:deadline/:closed)."
-  (when (listp planning)
-    (let ((seq (append (plist-get planning key) nil)))
-      (when seq (memo-ui--format-timestamp (car seq))))))
-
-(defun memo-ui--date-string (date)
-  "Format a Memo date plist."
-  (if (and (listp date) (plist-get date :hasDate))
-      (let ((base (format "%04d-%02d-%02d"
-                          (plist-get date :year)
-                          (plist-get date :month)
-                          (plist-get date :day))))
-        (if (plist-get date :hasTime)
-            (format "%s %02d:%02d" base
-                    (plist-get date :hour)
-                    (plist-get date :minute))
-          base))
-    "date-unknown"))
 
 ;;; Tasks view
 
@@ -157,7 +127,7 @@
                       (or (plist-get node :priority) "")
                       (or (plist-get node :title) "")
                       (if project (or (plist-get project :title) "") "")
-                      (or (memo-ui--planning-date (plist-get node :planning) :deadline) "")
+                      (or (memo-api-planning-date (plist-get node :planning) :deadline) "")
                       (or id ""))))
             (push (list id row) entries)))))
     (list (nreverse entries) table)))
@@ -175,7 +145,7 @@
 
 (defun memo-ui--refresh-tasks (&optional buffer)
   "Refresh the tasks view in BUFFER (default current buffer or tasks buffer)."
-  (let* ((resp (memo-rpc-tasks))
+  (let* ((resp (memo-api-tasks))
          (buf (or buffer (if (derived-mode-p 'memo-ui-tasks-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-tasks-buffer))))
@@ -280,7 +250,7 @@
 
 (defun memo-ui--refresh-candidates (&optional buffer)
   "Refresh the candidates view in BUFFER."
-  (let* ((resp (memo-rpc-tasks))
+  (let* ((resp (memo-api-tasks))
          (buf (or buffer (if (derived-mode-p 'memo-ui-candidates-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-candidates-buffer))))
@@ -486,9 +456,9 @@ content when the original basis was unavailable."
       (memo-eglot-adapter-immediate-send buf))))
 
 (defun memo-ui--send-bind (bind)
-  "Send BIND with memo-rpc-modify and handle the result categories."
+  "Send BIND with memo-api-modify and handle the result categories."
   (memo-ui--flush-pending-edits bind)
-  (let* ((res (memo-rpc-modify bind))
+  (let* ((res (memo-api-modify bind))
          (category (plist-get res :category))
          (reason (plist-get res :reason))
          (persistence (plist-get res :persistence)))
@@ -827,7 +797,7 @@ CREATED timestamp (D136)."
           (dolist (it items)
             (let* ((node (plist-get it :node))
                    (file (plist-get it :file))
-                   (date (memo-ui--date-string (plist-get it :date)))
+                   (date (or (memo-api-format-date (plist-get it :date)) "date-unknown"))
                    (title (or (plist-get node :title) ""))
                    (tags (mapconcat #'identity (append (plist-get node :tags) nil) ":"))
                    (start (point)))
@@ -842,7 +812,7 @@ CREATED timestamp (D136)."
 
 (defun memo-ui--refresh-journals (&optional buffer filter)
   "Refresh journals view in BUFFER with FILTER."
-  (let* ((resp (memo-rpc-journals filter))
+  (let* ((resp (memo-api-journals filter))
          (buf (or buffer (if (derived-mode-p 'memo-ui-journals-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-journals-buffer)))))
@@ -1022,7 +992,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-sessions (&optional buffer)
   "Refresh session list in BUFFER."
-  (let* ((resp (memo-rpc-session-list))
+  (let* ((resp (memo-api-session-list))
          (buf (or buffer (if (derived-mode-p 'memo-ui-sessions-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-sessions-buffer)))))
@@ -1093,7 +1063,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 (defun memo-ui--refresh-session (&optional buffer session-id)
   "Refresh session detail view in BUFFER for SESSION-ID."
   (let* ((id (or session-id (with-current-buffer (or buffer (current-buffer)) memo-ui--session-id)))
-         (resp (memo-rpc-session-load id))
+         (resp (memo-api-session-load id))
          (buf (or buffer (if (derived-mode-p 'memo-ui-session-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-session-buffer)))))
@@ -1118,7 +1088,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
   (let ((id memo-ui--session-id)
         (expected memo-ui--conclusion-version))
     (unless id (user-error "No session in this buffer"))
-    (let ((resp (memo-rpc-session-conclude id text expected)))
+    (let ((resp (memo-api-session-conclude id text expected)))
       (unless (plist-get resp :saved)
         (user-error "Conclusion not saved: %s" (or (plist-get resp :reason) "unknown")))
       (memo-ui--refresh-session (current-buffer) id)
@@ -1190,7 +1160,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-outline (&optional buffer)
   "Refresh outline view in BUFFER."
-  (let* ((resp (memo-rpc-outline))
+  (let* ((resp (memo-api-outline))
          (buf (or buffer (if (derived-mode-p 'memo-ui-outline-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-outline-buffer)))))
@@ -1211,7 +1181,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
   "Ask the Go service to sync Org roots and raw domains now."
   (interactive)
   (memo-ui--ensure-connected)
-  (let* ((resp (memo-rpc-index-sync))
+  (let* ((resp (memo-api-index-sync))
          (cov (plist-get resp :coverage)))
     (message "Memo: index sync requested (%s)" (memo-ui--coverage-text cov))
     resp))
@@ -1220,7 +1190,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
   "Ask the Go service to rebuild the derived index generation."
   (interactive)
   (memo-ui--ensure-connected)
-  (let* ((resp (memo-rpc-index-rebuild))
+  (let* ((resp (memo-api-index-rebuild))
          (cov (plist-get resp :coverage)))
     (if (plist-get resp :started)
         (message "Memo: rebuild started (%s)" (memo-ui--coverage-text cov))
@@ -1273,7 +1243,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-nodes (&optional buffer kind tag limit)
   "Refresh nodes view in BUFFER for KIND/TAG/LIMIT."
-  (let* ((resp (memo-rpc-nodes kind tag limit))
+  (let* ((resp (memo-api-nodes kind tag limit))
          (params (list :kind kind))
          (buf (or buffer (if (derived-mode-p 'memo-ui-nodes-mode)
                              (current-buffer)
@@ -1352,7 +1322,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-record (&optional buffer real-path org-id)
   "Refresh record view for ORG-ID in REAL-PATH."
-  (let* ((resp (memo-rpc-record real-path org-id))
+  (let* ((resp (memo-api-record real-path org-id))
          (args (list :realPath real-path :orgId org-id))
          (buf (or buffer (if (derived-mode-p 'memo-ui-record-mode)
                              (current-buffer)
@@ -1401,12 +1371,6 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defvar-local memo-ui--focus-org-id nil)
 
-(defun memo-ui--find-task-entry (resp org-id)
-  "Find task entry with ORG-ID in tasks response RESP."
-  (cl-find-if (lambda (task)
-                (equal (plist-get (plist-get task :node) :orgId) org-id))
-              (append (plist-get resp :tasks) nil)))
-
 (defun memo-ui--insert-subtasks (resp parent-id depth)
   "Insert direct/descendant tasks of PARENT-ID from RESP at DEPTH."
   (dolist (task (append (plist-get resp :tasks) nil))
@@ -1453,9 +1417,9 @@ the buffer after insertion. OCCURRED defaults to the current time."
                           (or (plist-get project :orgId) ""))))
         (let ((planning (plist-get node :planning)))
           (when (listp planning)
-            (let ((sched (memo-ui--planning-date planning :scheduled))
-                  (deadline (memo-ui--planning-date planning :deadline))
-                  (closed (memo-ui--planning-date planning :closed)))
+            (let ((sched (memo-api-planning-date planning :scheduled))
+                  (deadline (memo-api-planning-date planning :deadline))
+                  (closed (memo-api-planning-date planning :closed)))
               (when (or sched deadline closed)
                 (insert "Planning:")
                 (when sched (insert (format " SCHEDULED=%s" sched)))
@@ -1497,14 +1461,14 @@ the buffer after insertion. OCCURRED defaults to the current time."
   "Refresh task focus view in BUFFER for ORG-ID. Returns parsed data plist."
   (let* ((buf (or buffer (current-buffer)))
          (id (or org-id (with-current-buffer buf memo-ui--focus-org-id))))
-    (let* ((resp (memo-rpc-tasks))
-           (task (memo-ui--find-task-entry resp id)))
+    (let* ((resp (memo-api-tasks))
+           (task (memo-api-find-task resp id)))
       (unless task (user-error "Task %s not found" id))
       (let* ((file (plist-get task :file))
              (real (plist-get file :realPath))
-             (record (condition-case nil (memo-rpc-record real id) (error nil)))
+             (record (condition-case nil (memo-api-record real id) (error nil)))
              (timeline (condition-case nil
-                           (memo-rpc-timeline (list :taskOrgId id))
+                           (memo-api-timeline (list :taskOrgId id))
                          (error nil))))
         (memo-ui--render-task-focus task resp record timeline buf)
         (list :task task :tasks resp :record record :timeline timeline)))))
@@ -1537,8 +1501,8 @@ the buffer after insertion. OCCURRED defaults to the current time."
 (defun memo-ui--focus-task-and-file ()
   "Return (TASK . FILE) for the current focus task."
   (let* ((id memo-ui--focus-org-id)
-         (resp (memo-rpc-tasks))
-         (task (memo-ui--find-task-entry resp id)))
+         (resp (memo-api-tasks))
+         (task (memo-api-find-task resp id)))
     (unless task (user-error "Task %s not found" id))
     (cons task (plist-get task :file))))
 
@@ -1607,7 +1571,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 (defun memo-ui--timeline-line (entry)
   "Return (LINE FILE TITLE) for a timeline ENTRY."
   (let* ((kind (plist-get entry :kind))
-         (date (memo-ui--date-string (plist-get entry :date))))
+         (date (or (memo-api-format-date (plist-get entry :date)) "date-unknown")))
     (if (equal kind "worklog")
         (let* ((wl (plist-get entry :worklog))
                (node (plist-get wl :node))
@@ -1692,7 +1656,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-timeline (&optional buffer filter)
   "Refresh timeline FILTER into BUFFER."
-  (let* ((resp (memo-rpc-timeline filter))
+  (let* ((resp (memo-api-timeline filter))
          (buf (or buffer (if (derived-mode-p 'memo-ui-timeline-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-timeline-buffer)))))
@@ -1716,7 +1680,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 (defun memo-ui--timeline-choices (field)
   "Return completion choices for timeline FIELD from the tasks query."
   (condition-case nil
-      (let ((resp (memo-rpc-tasks)))
+      (let ((resp (memo-api-tasks)))
         (cond
          ((eq field 'project)
           (mapcar (lambda (p) (or (plist-get (plist-get p :node) :orgId) ""))
@@ -1790,7 +1754,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
   "Open the index coverage view for optional SCOPE."
   (interactive)
   (memo-ui--ensure-connected)
-  (let* ((resp (memo-rpc-coverage scope))
+  (let* ((resp (memo-api-coverage scope))
          (buf (get-buffer-create memo-ui-coverage-buffer)))
     (memo-ui--render-coverage resp buf)
     (pop-to-buffer buf)))
@@ -1846,7 +1810,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
                      (read-string "Original hash: ")
                      (read-string "Confirm hash: ")))
   (memo-ui--ensure-connected)
-  (let* ((resp (memo-rpc-diff real-path original-hash confirm-hash))
+  (let* ((resp (memo-api-diff real-path original-hash confirm-hash))
          (args (list :realPath real-path :originalHash original-hash :confirmHash confirm-hash))
          (buf (get-buffer-create memo-ui-diff-buffer)))
     (memo-ui--render-diff resp args buf)
@@ -1899,7 +1863,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-search (&optional buffer query kind tag limit)
   "Run search QUERY and render into BUFFER."
-  (let* ((resp (memo-rpc-search query kind tag limit))
+  (let* ((resp (memo-api-search query kind tag limit))
          (params (list :query query))
          (buf (or buffer (if (derived-mode-p 'memo-ui-search-mode)
                              (current-buffer)
@@ -1958,7 +1922,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-diagnostics (&optional buffer)
   "Refresh diagnostics view in BUFFER."
-  (let* ((resp (memo-rpc-tasks))
+  (let* ((resp (memo-api-tasks))
          (buf (or buffer (if (derived-mode-p 'memo-ui-diagnostics-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-diagnostics-buffer)))))
@@ -2040,7 +2004,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-projects (&optional buffer)
   "Refresh the projects view in BUFFER."
-  (let* ((resp (memo-rpc-tasks))
+  (let* ((resp (memo-api-tasks))
          (buf (or buffer (if (derived-mode-p 'memo-ui-projects-mode)
                              (current-buffer)
                            (get-buffer-create memo-ui-projects-buffer)))))
@@ -2114,7 +2078,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
 
 (defun memo-ui--refresh-relations (&optional buffer org-id relation direction)
   "Refresh the relations view for ORG-ID."
-  (let* ((resp (memo-rpc-relations org-id relation direction))
+  (let* ((resp (memo-api-relations org-id relation direction))
          (params (list :orgId org-id))
          (buf (or buffer (if (derived-mode-p 'memo-ui-relations-mode)
                              (current-buffer)

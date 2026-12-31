@@ -85,7 +85,7 @@
 | 文档会话令牌/Live 快照/恢复等待 | [documents.md](technical/documents.md#2-文档会话与-live-快照) | `internal/document`, `elisp/memo-eglot-adapter.el` | 已实现（单元+adapter 测试） |
 | 写前校验/确认/批量/差异 | [documents.md](technical/documents.md) | `internal/domain/op`, `internal/app`, `internal/domain/{task,relation}` | 已实现（单元/集成）；批量仅 RPC |
 | 索引解析/覆盖/重建/存储隔离 | [indexing.md](technical/indexing.md) | `internal/org`, `internal/index`, `internal/storage/raw` | 已实现（单元/集成） |
-| 业务 RPC 查询/操作方法 | [protocols.md](technical/protocols.md#5-业务-rpc-方法) | `internal/api`, `elisp/memo-rpc.el` | 已实现（集成）；部分字段仍为原型约定 |
+| 业务 RPC 查询/操作方法 | [protocols.md](technical/protocols.md#5-业务-rpc-方法) | `internal/api`, `elisp/memo-rpc.el`（传输/生命周期）, `elisp/memo-api.el`（业务方法与数据处理） | 已实现（集成）；部分字段仍为原型约定 |
 | Emacs 视图与命令 | [interaction.md](technical/interaction.md), [USAGE.md](../USAGE.md) | `elisp/memo-ui.el`, `elisp/memo.el` | 部分实现；见第 2 节与第 4 节 |
 | AI 会话存储与提交编排 | [integrations.md](technical/integrations.md), [backend.md](technical/backend.md#3-原始记录与-blob-存储) | `internal/storage/session`, `internal/app/ai.go`, `internal/api` | 部分实现（无 AI 客户端/选材 UI） |
 

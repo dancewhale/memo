@@ -5,10 +5,13 @@
 
 ;;; Commentary:
 
-;; D120–D122: Memo business RPC client using Emacs-builtin jsonrpc.el over a
+;; D120–D122: Base Memo RPC client using Emacs-builtin jsonrpc.el over a
 ;; local Unix socket.  Handles initialize/version handshake, reportOpenFiles
 ;; with base-buffer deduplication, request timeout and memo/cancel, state
 ;; tracking, and exponential reconnect without replaying old requests.
+;;
+;; This module is transport/lifecycle only.  Business methods and response
+;; data processing live in `memo-api.el'.
 
 ;;; Code:
 
@@ -269,96 +272,6 @@ TIMEOUT defaults to `memo-rpc-request-timeout'.  Supports cancellation via
                       :code (plist-get plist :code)
                       :message (plist-get plist :message)
                       :data (plist-get plist :data))))))))
-
-;;; Provisional business method wrappers (D128/D129 prototype DTOs)
-
-(defun memo-rpc-outline ()
-  "Query the node outline."
-  (memo-rpc-request 'memo/query/outline nil))
-
-(defun memo-rpc-tasks ()
-  "Query tasks, projects and candidates."
-  (memo-rpc-request 'memo/query/tasks nil))
-
-(defun memo-rpc-timeline (&optional filter-plist)
-  "Query the timeline with optional FILTER-PLIST."
-  (memo-rpc-request 'memo/query/timeline filter-plist))
-
-(defun memo-rpc-coverage (&optional scope)
-  "Query index coverage; SCOPE is an optional list of real paths or record scopes."
-  (memo-rpc-request 'memo/query/coverage
-                    (when scope (list :scope (vconcat scope)))))
-
-(defun memo-rpc-index-sync ()
-  "Request an on-demand index sync (prototype)."
-  (memo-rpc-request 'memo/index/sync nil))
-
-(defun memo-rpc-index-rebuild ()
-  "Request an index rebuild (prototype)."
-  (memo-rpc-request 'memo/index/rebuild nil))
-
-(defun memo-rpc-session-list ()
-  "List stored AI sessions (prototype)."
-  (memo-rpc-request 'memo/session/list nil))
-
-(defun memo-rpc-session-load (session-id)
-  "Load entries and conclusion for SESSION-ID."
-  (memo-rpc-request 'memo/session/load (list :sessionId session-id)))
-
-(defun memo-rpc-session-conclude (session-id text &optional expected-version)
-  "Save TEXT as the human conclusion for SESSION-ID."
-  (let ((params (list :sessionId session-id :text text)))
-    (when (and expected-version (> expected-version 0))
-      (setq params (plist-put params :expectedVersion expected-version)))
-    (memo-rpc-request 'memo/session/conclude params)))
-
-(defun memo-rpc-nodes (kind &optional tag limit)
-  "List Saved nodes of KIND with optional TAG/LIMIT (prototype)."
-  (let ((params (list :kind kind)))
-    (when (and tag (not (string-empty-p tag))) (setq params (plist-put params :tag tag)))
-    (when (and limit (> limit 0)) (setq params (plist-put params :limit limit)))
-    (memo-rpc-request 'memo/query/nodes params)))
-
-(defun memo-rpc-record (real-path org-id)
-  "Read Direct/Record/Subtree content for ORG-ID in REAL-PATH (prototype)."
-  (memo-rpc-request 'memo/query/record
-                    (list :realPath real-path :orgId org-id)))
-
-(defun memo-rpc-journals (&optional filter-plist)
-  "Query personal journals with optional FILTER-PLIST."
-  (memo-rpc-request 'memo/query/journals filter-plist))
-
-(defun memo-rpc-search (query &optional kind tag limit)
-  "Search Saved nodes with substring QUERY and optional KIND/TAG/LIMIT."
-  (let ((params (list :query query)))
-    (when (and kind (not (string-empty-p kind))) (setq params (plist-put params :kind kind)))
-    (when (and tag (not (string-empty-p tag))) (setq params (plist-put params :tag tag)))
-    (when (and limit (> limit 0)) (setq params (plist-put params :limit limit)))
-    (memo-rpc-request 'memo/query/search params)))
-
-(defun memo-rpc-relations (org-id &optional relation direction)
-  "Query semantic relations for ORG-ID, optionally filtered by RELATION/DIRECTION."
-  (let ((params (list :orgId org-id)))
-    (when (and relation (not (string-empty-p relation)))
-      (setq params (plist-put params :relation relation)))
-    (when (and direction (not (string-empty-p direction)))
-      (setq params (plist-put params :direction direction)))
-    (memo-rpc-request 'memo/query/relations params)))
-
-(defun memo-rpc-modify (bind-plist)
-  "Send a single-target modification BIND-PLIST."
-  (memo-rpc-request 'memo/modify bind-plist))
-
-(defun memo-rpc-modify-batch (batch-plist)
-  "Send a batch modification BATCH-PLIST."
-  (memo-rpc-request 'memo/modifyBatch batch-plist))
-
-(defun memo-rpc-diff (real-path original-hash confirm-hash)
-  "Request the difference between specified versions (D96)."
-  (memo-rpc-request 'memo/diff
-                    (list :realPath real-path
-                          :originalHash original-hash
-                          :confirmHash confirm-hash)))
 
 (provide 'memo-rpc)
 ;;; memo-rpc.el ends here

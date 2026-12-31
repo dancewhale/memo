@@ -2,6 +2,7 @@
 (require 'cl-lib)
 (add-to-list 'load-path (expand-file-name ".." (file-name-directory load-file-name)))
 (require 'memo-rpc)
+(require 'memo-api)
 
 (defun check (cond fmt &rest args)
   (unless cond
@@ -15,6 +16,22 @@
       (accept-process-output nil 0.05)
       (sleep-for 0.05))
     (funcall f)))
+
+;; Business API response processing.
+(check (equal (memo-api--normalize
+               '(:ok t :none :json-false :items [(:x 1) :flag :json-false]))
+              '(:ok t :none nil :items ((:x 1) :flag nil)))
+       "normalize JSON arrays to lists and booleans to t/nil")
+(check (equal (memo-api-format-timestamp
+               '(:year 2026 :month 12 :day 20 :hasTime t :hour 9))
+              "2026-12-20 09:00")
+       "timestamp formats omitted zero minute")
+(check (null (memo-api-format-date '(:hasDate :json-false)))
+       "date without hasDate yields nil")
+(check (equal (memo-api-format-date
+               '(:hasDate t :year 2026 :month 12 :day 20 :hasTime nil))
+              "2026-12-20")
+       "date-only value formats without time")
 
 (let ((org-file (getenv "MEMO_TEST_ORG_FILE")))
   (memo-rpc-connect)
@@ -37,19 +54,19 @@
   ;; Wait for startup sync and query tasks/timeline/outline.
   (check (wait-until 8 (lambda ()
                          (condition-case nil
-                             (let ((r (memo-rpc-tasks)))
+                             (let ((r (memo-api-tasks)))
                                (equal (plist-get (plist-get r :coverage) :state) "complete"))
                            (error nil))))
          "index coverage becomes complete")
-  (let* ((resp (memo-rpc-tasks))
+  (let* ((resp (memo-api-tasks))
          (tasks (append (plist-get resp :tasks) nil)))
     (check (= (length tasks) 1) "one formal task")
     (check (equal (plist-get (plist-get (car tasks) :node) :orgId) "task-1") "task id"))
-  (let ((resp (memo-rpc-outline)))
+  (let ((resp (memo-api-outline)))
     (check (= (length (append (plist-get resp :outline) nil)) 1) "outline root"))
-  (let ((resp (memo-rpc-timeline (list :date "2026-12-20"))))
+  (let ((resp (memo-api-timeline (list :date "2026-12-20"))))
     (check (equal (plist-get (plist-get resp :coverage) :state) "complete") "timeline coverage")
-    (check (vectorp (plist-get resp :entries)) "timeline entries present"))
+    (check (listp (plist-get resp :entries)) "timeline entries present"))
 
   ;; Modify unopened file via real Go RPC, then verify file and index update.
   (let* ((hash (with-temp-buffer
@@ -61,7 +78,7 @@
                      :realPath org-file :accessPath org-file
                      :readMode "saved" :savedHash hash
                      :preconditions (list :expectedState "TODO")))
-         (res (memo-rpc-modify bind)))
+         (res (memo-api-modify bind)))
     (check (equal (plist-get res :category) "applied") "modify applied: %S" res)
     (check (equal (plist-get res :persistence) "persisted") "modify persisted")
     (let ((content (with-temp-buffer
@@ -70,13 +87,13 @@
       (check (string-match-p "\\* DONE 搜索服务" content) "file updated"))
     ;; Save event bridge updates index without waiting for the scan interval.
     (check (wait-until 4 (lambda ()
-                           (let ((tresp (memo-rpc-tasks)))
+                           (let ((tresp (memo-api-tasks)))
                              (cl-some (lambda (t)
                                         (equal (plist-get (plist-get t :node) :todoKeyword) "DONE"))
                                       (append (plist-get tresp :tasks) nil)))))
            "index updated after save bridge")
     ;; Stale saved hash is rejected with a structured result.
-    (let ((stale (memo-rpc-modify bind)))
+    (let ((stale (memo-api-modify bind)))
       (check (equal (plist-get stale :category) "rejected") "stale rejected")
       (check (equal (plist-get stale :reason) "version-conflict") "stale reason")))
 
@@ -91,7 +108,7 @@
   (check (eq (memo-rpc-state) 'closed) "disconnected state")
   (memo-rpc-connect)
   (check (memo-rpc-ready-p) "reconnected ready")
-  (memo-rpc-coverage)
+  (memo-api-coverage)
 
   ;; Server crash recovery (D122): automatic reconnect with backoff, then
   ;; handshake + open-file report after the service restarts.
@@ -125,7 +142,7 @@
           (progn
             (check (wait-until 8 #'memo-rpc-ready-p)
                    "client automatically reconnects after restart")
-            (let ((tasks (memo-rpc-tasks)))
+            (let ((tasks (memo-api-tasks)))
               (check (equal (plist-get (plist-get tasks :coverage) :state) "complete")
                      "business query works after reconnect")))
         (ignore-errors (signal-process (process-id proc) 'SIGTERM))

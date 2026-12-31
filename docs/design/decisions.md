@@ -480,7 +480,7 @@
 ### D130 · 业务 RPC 方法与字段
 
 - **状态**：生效 · **确认日期**：2026-12-29
-- **决定**：在 D120–D125 的连接生命周期上定义查询、修改与差异方法（`memo/query/*`、`memo/modify`、`memo/modifyBatch`、`memo/diff`），业务状态放在正常 `result`，JSON-RPC error 仅用于协议/参数/未知方法/内部错误；结果只含类别、原因码与必要数据，不含展示文案；协议版本保持 1。Emacs 由 `memo-rpc.el` 封装。
+- **决定**：在 D120–D125 的连接生命周期上定义查询、修改与差异方法（`memo/query/*`、`memo/modify`、`memo/modifyBatch`、`memo/diff`），业务状态放在正常 `result`，JSON-RPC error 仅用于协议/参数/未知方法/内部错误；结果只含类别、原因码与必要数据，不含展示文案；协议版本保持 1。Emacs 由 `memo-rpc.el`（传输与连接生命周期）与 `memo-api.el`（业务方法与响应数据处理）封装。
 - **理由**：避免业务拒绝走协议错误，展示与业务结果解耦。
 - **规范位置**：[protocols.md](technical/protocols.md#5-业务-rpc-方法)
 - **规范位置**：[protocols.md](technical/protocols.md#5-业务-rpc-方法)。

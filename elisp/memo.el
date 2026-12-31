@@ -6,7 +6,8 @@
 ;;; Commentary:
 
 ;; Entry point loading Memo's Emacs modules (D34, D104, D118):
-;; - memo-rpc: Memo RPC client lifecycle
+;; - memo-rpc: Memo RPC transport and connection lifecycle
+;; - memo-api: Go backend business calls and response processing
 ;; - memo-eglot-adapter: centralized Eglot integration
 ;; - memo-ui: query/edit views and commands
 ;;
@@ -20,6 +21,7 @@
   :group 'convenience)
 
 (require 'memo-rpc)
+(require 'memo-api)
 (require 'memo-eglot-adapter)
 (require 'memo-ui)
 

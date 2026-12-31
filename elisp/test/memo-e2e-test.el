@@ -4,6 +4,7 @@
 (require 'eglot)
 (require 'memo-eglot-adapter)
 (require 'memo-rpc)
+(require 'memo-api)
 (require 'memo-ui)
 
 (defun check (cond fmt &rest args)
@@ -36,7 +37,7 @@
          "Eglot connected and token received")
   (check (wait-until 8 (lambda ()
                          (condition-case nil
-                             (equal (plist-get (plist-get (memo-rpc-tasks) :coverage) :state)
+                             (equal (plist-get (plist-get (memo-api-tasks) :coverage) :state)
                                     "complete")
                            (error nil))))
          "initial index complete")
