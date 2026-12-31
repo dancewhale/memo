@@ -25,7 +25,7 @@
 | `internal/storage/session/` | AI 会话 JSONL 条目、材料引用与独立版本化人工结论 |
 | `internal/adapter/` | 文件扫描、`emacsclient` 探测、AI/材料适配边界 |
 | `internal/api/` | 原型业务 RPC 方法（查询/修改/批量/差异/会话） |
-| `elisp/` | Emacs 侧：`memo.el` 入口、`memo-rpc.el`（RPC 传输与连接生命周期）、`memo-api.el`（Go 业务调用与响应数据处理）、`memo-eglot-adapter.el`、`memo-ui.el` |
+| `elisp/` | Emacs 侧：`memo.el` 入口、`memo-rpc.el`（RPC 传输与连接生命周期）、`memo-api.el`（Go 业务调用与响应数据处理）、`memo-modify.el`（修改发送与确认流程）、`memo-org.el`（Org Buffer 命令与就地编辑）、`memo-eglot-adapter.el`、`memo-ui.el`（视图与交互命令） |
 | `elisp/test/` | Emacs 与 Go 服务集成测试（adapter / RPC / UI / 端到端） |
 | `docs/design/` | 需求、架构、决策、技术方案与验收 |
 

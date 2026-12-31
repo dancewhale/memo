@@ -9,6 +9,8 @@
 ;; - memo-rpc: Memo RPC transport and connection lifecycle
 ;; - memo-api: Go backend business calls and response processing
 ;; - memo-eglot-adapter: centralized Eglot integration
+;; - memo-modify: modification send and confirmation pipeline
+;; - memo-org: Org buffer commands and local editing
 ;; - memo-ui: query/edit views and commands
 ;;
 ;; Enable `memo-mode' for the `C-c m' command prefix, or call `memo'
@@ -23,6 +25,8 @@
 (require 'memo-rpc)
 (require 'memo-api)
 (require 'memo-eglot-adapter)
+(require 'memo-modify)
+(require 'memo-org)
 (require 'memo-ui)
 
 (defvar memo-command-map

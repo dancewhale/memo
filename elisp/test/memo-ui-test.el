@@ -4,6 +4,8 @@
 (require 'org)
 (require 'memo-rpc)
 (require 'memo-api)
+(require 'memo-modify)
+(require 'memo-org)
 (require 'memo-ui)
 (require 'memo)
 
@@ -91,7 +93,7 @@
 
   ;; Add progress for a task from the tasks view (target association).
   ;; Backdated worklog is classified by OCCURRED date.
-  (let ((bid (memo-ui-add-progress-for-task "task-5" org-file "补记进度" "补记内容" "2026-12-20")))
+  (let ((bid (memo-org-add-progress-for-task "task-5" org-file "补记进度" "补记内容" "2026-12-20")))
     (check (and (stringp bid) (> (length bid) 0)) "backdated worklog created")
     (check (wait-until 5 (lambda ()
                            (let ((resp (memo-api-timeline (list :date "2026-12-20"))))
@@ -100,7 +102,7 @@
                                           (and wl (equal (plist-get (plist-get wl :node) :title) "补记进度"))))
                                       (append (plist-get resp :entries) nil)))))
            "backdated worklog classified by occurred date"))
-  (let ((wid (memo-ui-add-progress-for-task "task-5" org-file "任务五进度" "针对任务五的进度")))
+  (let ((wid (memo-org-add-progress-for-task "task-5" org-file "任务五进度" "针对任务五的进度")))
     (check (and (stringp wid) (> (length wid) 0)) "task progress worklog created")
     (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
       (check (string-match-p "\\* 任务五进度" content) "task progress heading written")
@@ -119,7 +121,7 @@
   ;; Add a worklog entry via Emacs command and verify index/timeline update.
   (let (new-id)
     (with-current-buffer (find-file-noselect org-file t)
-      (setq new-id (memo-ui-add-worklog "task-1" "新进度" "进度正文内容")))
+      (setq new-id (memo-org-add-worklog "task-1" "新进度" "进度正文内容")))
     (check (and (stringp new-id) (> (length new-id) 0)) "worklog new ID generated")
     (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
       (check (string-match-p "\\* 新进度" content) "worklog heading written")
@@ -212,7 +214,7 @@
   (with-current-buffer (find-file-noselect org-file)
     (goto-char (point-min))
     (search-forward "实验日志")
-    (let ((res (memo-ui-add-relation "memo-material-for" "q-001" "问题一")))
+    (let ((res (memo-org-add-relation "memo-material-for" "q-001" "问题一")))
       (check (equal (plist-get res :category) "applied") "relation add applied: %S" res)))
   (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
     (check (string-match-p "\\[\\[memo-material-for:id:q-001\\]\\[问题一\\]\\]" content)
@@ -244,7 +246,7 @@
   (with-current-buffer (find-file-noselect org-file t)
     (goto-char (point-min))
     (search-forward "候选任务")
-    (let ((res (memo-ui-promote-node)))
+    (let ((res (memo-org-promote-node)))
       (check (equal (plist-get res :category) "applied") "promote candidate applied: %S" res)))
   (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
     (check (string-match-p ":KIND: task" content) "candidate KIND written")
@@ -304,7 +306,7 @@
   (with-current-buffer (find-file-noselect org-file t)
     (goto-char (point-min))
     (search-forward "第三个任务")
-    (let ((res (memo-ui-convert-to-project)))
+    (let ((res (memo-org-convert-to-project)))
       (check (equal (plist-get res :category) "applied") "convert to project applied: %S" res)))
   (let ((content (with-temp-buffer (insert-file-contents org-file) (buffer-string))))
     (check (string-match-p "\\* PROJ 第三个任务" content) "heading converted to PROJ")
@@ -469,13 +471,13 @@
   (let (tid pid jid oldjid nid qid jgid)
     (with-current-buffer (find-file-noselect org-file t)
       (revert-buffer t t t)
-      (setq tid (memo-ui-add-task "第六个任务" "TODO"))
-      (setq pid (memo-ui-add-project "第二项目"))
-      (setq jid (memo-ui-add-journal "今天的日记 :life:" "日记正文内容"))
-      (setq oldjid (memo-ui-add-journal "补写的日记" "补写日记正文" "2026-12-21"))
-      (setq nid (memo-ui-add-note "知识笔记一" "笔记正文"))
-      (setq qid (memo-ui-add-question "长期问题一" "问题正文"))
-      (setq jgid (memo-ui-add-judgment "判断一" qid "判断正文")))
+      (setq tid (memo-org-add-task "第六个任务" "TODO"))
+      (setq pid (memo-org-add-project "第二项目"))
+      (setq jid (memo-org-add-journal "今天的日记 :life:" "日记正文内容"))
+      (setq oldjid (memo-org-add-journal "补写的日记" "补写日记正文" "2026-12-21"))
+      (setq nid (memo-org-add-note "知识笔记一" "笔记正文"))
+      (setq qid (memo-org-add-question "长期问题一" "问题正文"))
+      (setq jgid (memo-org-add-judgment "判断一" qid "判断正文")))
     (check (and (stringp tid) (> (length tid) 0)) "new task ID generated")
     (check (and (stringp pid) (> (length pid) 0)) "new project ID generated")
     (check (and (stringp jid) (> (length jid) 0)) "new journal ID generated")
@@ -583,7 +585,7 @@
                               :realPath org-file :accessPath org-file
                               :readMode "saved" :savedHash "hash-old"
                               :preconditions (list :expectedState "TODO")))
-             (res (memo-ui--send-bind orig-bind)))
+             (res (memo-modify-send-bind orig-bind)))
         (check (equal (plist-get res :category) "applied") "confirmed retry applied")
         (check (= (length calls) 2) "two modify calls")
         (let ((retry (car calls)))
@@ -605,7 +607,7 @@
                                            :currentBasis (list :readMode "live" :version 2 :hash "h")
                                            :currentContent "* WAITING T\n"))))
               ((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-      (let ((res (memo-ui--send-bind (list :operation "task.complete"
+      (let ((res (memo-modify-send-bind (list :operation "task.complete"
                                            :target (list :kind "node" :orgId "task-1")
                                            :realPath org-file
                                            :preconditions (list :expectedState "TODO")))))

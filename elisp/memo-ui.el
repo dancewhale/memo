@@ -5,13 +5,11 @@
 
 ;;; Commentary:
 
-;; Initial query/edit commands over memo-api:
+;; Views and commands over memo-api:
 ;; - `memo-ui-tasks' shows formal tasks and allows completing one (D130/D131).
 ;; - `memo-ui-timeline' shows worklogs and completion events.
-;; - `memo-ui-add-relation' appends a memo relation link from the current
-;;   Org heading (D131).
-;; Confirmation results (D94/D95) are shown with changes and current basis and
-;; a new confirm request is built only after explicit user confirmation.
+;; - Modification sends and confirmation (D94/D95) go through memo-modify.
+;; - Commands that execute inside Org buffers live in memo-org.
 
 ;;; Code:
 
@@ -21,7 +19,8 @@
 (require 'org-id)
 (require 'memo-rpc)
 (require 'memo-api)
-(require 'memo-eglot-adapter)
+(require 'memo-modify)
+(require 'memo-org)
 
 (defvar memo-ui-tasks-buffer "*Memo Tasks*")
 (defvar memo-ui-timeline-buffer "*Memo Timeline*")
@@ -309,7 +308,7 @@
                          :savedHash (plist-get file :contentHash)
                          :params (list :kind want)
                          :preconditions (list :expectedState state)))
-             (res (memo-ui--send-bind bind)))
+             (res (memo-modify-send-bind bind)))
         (memo-ui--refresh-candidates (get-buffer memo-ui-candidates-buffer))
         res))))
 
@@ -352,133 +351,6 @@
                                   (plist-get p :direction))))
    (t (user-error "Not in a Memo UI buffer"))))
 
-;;; Confirmation and modification
-
-(defun memo-ui--confirmation-summary (confirmation)
-  "Build a readable summary of CONFIRMATION."
-  (let* ((reason (or (plist-get confirmation :reason) "unknown"))
-         (target (plist-get confirmation :target))
-         (basis (plist-get confirmation :currentBasis))
-         (changes (append (plist-get confirmation :changes) nil))
-         (change-text
-          (if changes
-              (mapconcat
-               (lambda (ch)
-                 (format "%s: %s -> %s"
-                         (plist-get ch :field)
-                         (plist-get ch :old)
-                         (plist-get ch :new)))
-               changes "; ")
-            "no comparable changes")))
-    (format "Memo confirmation (%s) for %s\nread basis: mode=%s version=%S hash=%s\n%s"
-            reason
-            (if target (or (plist-get target :orgId) "") "")
-            (or (plist-get basis :readMode) "")
-            (plist-get basis :version)
-            (or (plist-get basis :hash) "")
-            change-text)))
-
-(defun memo-ui--heading-state-from-content (content)
-  "Extract a leading Org TODO state from CONTENT, if present."
-  (when (and (stringp content) (not (string-empty-p content)))
-    (with-temp-buffer
-      (insert content)
-      (goto-char (point-min))
-      (when (looking-at "^\\*+\\s-+\\([A-Z]+\\)\\b")
-        (match-string 1)))))
-
-(defun memo-ui--confirmed-preconditions (bind confirmation)
-  "Derive preconditions for the confirmed request from CONFIRMATION.
-For task.complete, use the new todoKeyword change or parse the current
-content when the original basis was unavailable."
-  (let ((pre (copy-sequence (or (plist-get bind :preconditions) nil)))
-        (changes (append (plist-get confirmation :changes) nil))
-        (operation (plist-get bind :operation)))
-    (dolist (ch changes)
-      (pcase (plist-get ch :field)
-        ("todoKeyword" (setq pre (plist-put pre :expectedState (plist-get ch :new))))
-        ("kind" (setq pre (plist-put pre :expectedKind (plist-get ch :new))))))
-    (when (and (equal operation "task.complete")
-               (not (cl-some (lambda (ch) (equal (plist-get ch :field) "todoKeyword")) changes)))
-      (let ((state (memo-ui--heading-state-from-content
-                    (plist-get confirmation :currentContent))))
-        (when state
-          (setq pre (plist-put pre :expectedState state)))))
-    pre))
-
-(defun memo-ui--confirm-and-retry (bind result)
-  "Show confirmation and, if user confirms, send a new request (D94/D95)."
-  (let* ((conf (plist-get result :confirmation))
-         (summary (memo-ui--confirmation-summary conf)))
-    (with-output-to-temp-buffer "*Memo Confirmation*"
-      (princ summary)
-      (princ "\n")
-      (when-let* ((content (plist-get conf :currentContent)))
-        (princ "\n--- current content ---\n")
-        (princ content)
-        (princ "\n")))
-    (when (y-or-n-p (format "Memo: %s; apply anyway? "
-                            (or (plist-get conf :reason) "confirmation needed")))
-      (let* ((basis (plist-get conf :currentBasis))
-             (new-bind (list :operation (plist-get bind :operation)
-                             :target (plist-get bind :target)
-                             :realPath (plist-get bind :realPath)
-                             :accessPath (plist-get bind :accessPath)
-                             :readMode "live"
-                             :session (plist-get basis :session)
-                             :params (plist-get bind :params)
-                             :preconditions (memo-ui--confirmed-preconditions bind conf)
-                             :confirm t
-                             :basisHash (plist-get basis :hash))))
-        (memo-ui--send-bind new-bind)))))
-
-(defun memo-ui--find-base-buffer-for-file (file)
-  "Find an open base buffer visiting FILE by truename."
-  (when (and file (stringp file))
-    (let ((true (ignore-errors (file-truename file))))
-      (when true
-        (cl-find-if
-         (lambda (buf)
-           (and (buffer-live-p buf)
-                (null (buffer-base-buffer buf))
-                (let ((f (buffer-file-name buf)))
-                  (and f (equal (ignore-errors (file-truename f)) true)))))
-         (buffer-list))))))
-
-(defun memo-ui--flush-pending-edits (bind)
-  "Flush pending Eglot edits for the document in BIND before a business RPC (D103)."
-  (when-let* ((file (plist-get bind :realPath))
-              (buf (memo-ui--find-base-buffer-for-file file)))
-    (when (and (fboundp 'memo-eglot-adapter-immediate-send)
-               (memo-eglot-adapter-session-token buf)
-               (fboundp 'eglot-managed-p)
-               (with-current-buffer buf (eglot-managed-p)))
-      (memo-eglot-adapter-immediate-send buf))))
-
-(defun memo-ui--send-bind (bind)
-  "Send BIND with memo-api-modify and handle the result categories."
-  (memo-ui--flush-pending-edits bind)
-  (let* ((res (memo-api-modify bind))
-         (category (plist-get res :category))
-         (reason (plist-get res :reason))
-         (persistence (plist-get res :persistence)))
-    (cond
-     ((equal category "applied")
-      (message "Memo: applied (%s)" (or persistence "persisted"))
-      res)
-     ((equal category "needs-confirmation")
-      (let ((retry (memo-ui--confirm-and-retry bind res)))
-        (or retry res)))
-     ((equal category "skipped")
-      (message "Memo: skipped (%s)" (or reason "duplicate"))
-      res)
-     ((equal category "rejected")
-      (message "Memo: rejected (%s)" (or reason "unknown"))
-      res)
-     (t
-      (message "Memo: %s (%s)" (or category "failed") (or reason "unknown"))
-      res))))
-
 (defun memo-ui--task-at-point ()
   "Return the task plist at point in a tasks buffer."
   (when (derived-mode-p 'memo-ui-tasks-mode)
@@ -506,7 +378,7 @@ content when the original basis was unavailable."
                          :readMode "saved"
                          :savedHash (plist-get file :contentHash)
                          :preconditions (list :expectedState state)))
-             (res (memo-ui--send-bind bind)))
+             (res (memo-modify-send-bind bind)))
         (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
         res)))))
 
@@ -545,92 +417,6 @@ content when the original basis was unavailable."
                  nil t)
           (message "Memo: heading %S not found in %s" title file))))))
 
-(defun memo-ui--org-heading-state ()
-  "Return the current Org heading Memo TODO state, or empty string."
-  (save-excursion
-    (beginning-of-line)
-    (when (looking-at "^\\*+\\s-+\\(TODO\\|DOING\\|WAITING\\|DONE\\|CANCELLED\\|PROJ\\)\\(?:\\s-\\|$\\)")
-      (match-string 1))))
-
-(defun memo-ui-configure-org-todo-keywords ()
-  "Register Memo Org TODO keywords including DOING/WAITING/CANCELLED/PROJ (D54)."
-  (require 'org)
-  (let ((required '("TODO" "DOING" "WAITING" "DONE" "CANCELLED" "PROJ"))
-        (known (flatten-tree (bound-and-true-p org-todo-keywords))))
-    (unless (cl-every (lambda (kw) (member kw known)) required)
-      (setq org-todo-keywords
-            '((sequence "TODO" "DOING" "WAITING" "|" "DONE" "CANCELLED" "PROJ"))))))
-
-(memo-ui-configure-org-todo-keywords)
-
-(defun memo-ui-promote-node ()
-  "Promote the current Org candidate heading to task or project (D50, D55).
-Requires an existing stable Org ID; writing an ID for candidates without one
-awaits the final Org ID format decision."
-  (interactive)
-  (unless (derived-mode-p 'org-mode)
-    (user-error "Not in an Org buffer"))
-  (let* ((id (org-entry-get nil "ID"))
-         (kind (or (org-entry-get nil "KIND") ""))
-         (state (memo-ui--org-heading-state))
-         (file buffer-file-name))
-    (unless (and id (not (string-empty-p id)))
-      (user-error "Current heading has no Org ID"))
-    (unless (string-empty-p kind)
-      (user-error "Heading already has KIND %s" kind))
-    (unless file
-      (user-error "Buffer is not visiting a file"))
-    (let ((want (cond
-                 ((equal state "PROJ") "project")
-                 ((member state '("TODO" "DOING" "WAITING" "DONE" "CANCELLED")) "task")
-                 (t (user-error "Heading is not a task or project candidate")))))
-      (let* ((bind (list :operation "node.promote"
-                         :target (list :kind "node" :orgId id)
-                         :realPath (file-truename file)
-                         :accessPath file
-                         :readMode "saved"
-                         :savedHash (memo-ui--file-hash file)
-                         :params (list :kind want)
-                         :preconditions (list :expectedState state))))
-        (memo-ui--send-bind bind)))))
-
-(defun memo-ui-convert-to-project ()
-  "Convert the current Org task heading to a project in place (D54).
-Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
-  (interactive)
-  (unless (derived-mode-p 'org-mode)
-    (user-error "Not in an Org buffer"))
-  (let* ((id (org-entry-get nil "ID"))
-         (kind (or (org-entry-get nil "KIND") ""))
-         (state (memo-ui--org-heading-state))
-         (file buffer-file-name))
-    (unless (and id (not (string-empty-p id)))
-      (user-error "Current heading has no Org ID"))
-    (unless (equal (downcase (string-trim kind)) "task")
-      (user-error "Current heading is not a formal task"))
-    (unless (and (not (string-empty-p state)) (not (equal state "PROJ")))
-      (user-error "Task has no TODO state"))
-    (unless file
-      (user-error "Buffer is not visiting a file"))
-    (let ((bind (list :operation "task.convert-project"
-                      :target (list :kind "node" :orgId id)
-                      :realPath (file-truename file)
-                      :accessPath file
-                      :readMode "saved"
-                      :savedHash (memo-ui--file-hash file)
-                      :preconditions (list :expectedState state))))
-      (memo-ui--send-bind bind))))
-
-(defun memo-ui-add-progress-for-task (target-org-id file title &optional body occurred)
-  "Add a worklog for TARGET-ORG-ID in FILE and return the new Org ID."
-  (unless (and (stringp file) (not (string-empty-p file)))
-    (user-error "Worklog file is required"))
-  (let ((buf (find-file-noselect file t)))
-    (with-current-buffer buf
-      (unless (derived-mode-p 'org-mode)
-        (org-mode))
-      (memo-ui-add-worklog target-org-id title body occurred))))
-
 (defun memo-ui-add-progress (target-org-id file title &optional body)
   "Add a worklog for the task at point in the tasks view (prototype)."
   (interactive
@@ -645,7 +431,7 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
            (read-string "Body (optional): "))))
   (unless (and target-org-id (not (string-empty-p target-org-id)))
     (user-error "Target task Org ID is required"))
-  (let ((id (memo-ui-add-progress-for-task target-org-id file title body)))
+  (let ((id (memo-org-add-progress-for-task target-org-id file title body)))
     (message "Memo: added worklog %s for %s" id target-org-id)
     id))
 
@@ -676,7 +462,7 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                          :savedHash (plist-get file :contentHash)
                          :params (list :state state)
                          :preconditions (list :expectedState current)))
-             (res (memo-ui--send-bind bind)))
+             (res (memo-modify-send-bind bind)))
         (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
         res)))))
 
@@ -702,72 +488,11 @@ Changes KIND task -> project and TODO state -> PROJ, and clears NEXT."
                          :readMode "saved"
                          :savedHash (plist-get file :contentHash)
                          :preconditions (list :expectedState state)))
-             (res (memo-ui--send-bind bind)))
+             (res (memo-modify-send-bind bind)))
         (memo-ui--refresh-tasks (get-buffer memo-ui-tasks-buffer))
         res)))))
 
-;;; Task/project creation
-
-(defun memo-ui--append-property-node (heading kind properties &optional body)
-  "Append a new Org heading with generated ID, KIND and PROPERTIES.
-Inserts optional BODY after the property drawer. Returns the generated Org ID."
-  (unless (derived-mode-p 'org-mode)
-    (user-error "Not in an Org buffer"))
-  (unless buffer-file-name
-    (user-error "Buffer is not visiting a file"))
-  (let ((id (memo-ui--generate-org-id)))
-    (save-excursion
-      (goto-char (point-max))
-      (unless (bolp) (insert "\n"))
-      (insert (format "\n* %s\n" heading))
-      (insert ":PROPERTIES:\n")
-      (insert (format ":ID: %s\n" id))
-      (insert (format ":KIND: %s\n" kind))
-      (dolist (kv properties)
-        (insert (format ":%s: %s\n" (car kv) (cdr kv))))
-      (insert ":END:\n")
-      (when (and (stringp body) (not (string-empty-p body)))
-        (insert body "\n")))
-    (save-buffer)
-    id))
-
-(defun memo-ui-add-task (title &optional state)
-  "Append a new formal task heading to the current Org file (prototype).
-STATE defaults to TODO."
-  (interactive (list (read-string "Task title: ")
-                     (completing-read "State: " '("TODO" "DOING" "WAITING")
-                                      nil t nil nil "TODO")))
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (setq state (or state "TODO"))
-  (unless (member state '("TODO" "DOING" "WAITING" "DONE" "CANCELLED"))
-    (user-error "Invalid task state: %s" state))
-  (memo-ui--append-property-node (format "%s %s" state title) "task" nil))
-
-(defun memo-ui-add-project (title)
-  "Append a new formal project heading to the current Org file (prototype)."
-  (interactive "sProject title: ")
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (memo-ui--append-property-node (format "PROJ %s" title) "project" nil))
-
-;;; Journal creation and view
-
-(defun memo-ui-add-journal (title &optional body date)
-  "Append a new personal journal heading to the current Org file (prototype).
-Uses generated Org ID, KIND journal, DATE (归属日, defaults to now) and
-CREATED timestamp (D136)."
-  (interactive (list (read-string "Journal title: ")
-                     (read-string "Body (optional): ")
-                     (read-string "Date (Org timestamp or YYYY-MM-DD, empty=now): ")))
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (let* ((ts (memo-ui--org-timestamp-now))
-         (day (memo-ui--normalize-occurred date ts)))
-    (memo-ui--append-property-node
-     title "journal"
-     (list (cons "DATE" day) (cons "CREATED" ts))
-     body)))
+;;; Journal view
 
 (define-derived-mode memo-ui-journals-mode special-mode "Memo-Journals"
   "Major mode for the Memo journals view.")
@@ -847,119 +572,7 @@ CREATED timestamp (D136)."
         (setq new (plist-put new (car pair) (cdr pair)))))
     (memo-ui-journals new)))
 
-(defun memo-ui-add-note (title &optional body)
-  "Append a new Note heading to the current Org file (D58 prototype)."
-  (interactive (list (read-string "Note title: ")
-                     (read-string "Body (optional): ")))
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (memo-ui--append-property-node
-   title "note"
-   (list (cons "CREATED" (memo-ui--org-timestamp-now)))
-   body))
-
-(defun memo-ui-add-question (title &optional body)
-  "Append a new Question heading to the current Org file (prototype)."
-  (interactive (list (read-string "Question title: ")
-                     (read-string "Body (optional): ")))
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (memo-ui--append-property-node
-   title "question"
-   (list (cons "CREATED" (memo-ui--org-timestamp-now)))
-   body))
-
-(defun memo-ui-add-judgment (title question-ids &optional body)
-  "Append a Judgment heading with optional memo-judgment-for links (D65, D66).
-QUESTION-IDS is a comma-separated string of Org IDs or a list of strings."
-  (interactive (list (read-string "Judgment title: ")
-                     (read-string "Question Org IDs (comma-separated, optional): ")
-                     (read-string "Body (optional): ")))
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (let* ((ids (cond
-               ((listp question-ids) question-ids)
-               ((stringp question-ids)
-                (cl-remove-if #'string-empty-p
-                              (mapcar #'string-trim (split-string question-ids "," t))))
-               (t nil)))
-         (parts nil))
-    (when (and (stringp body) (not (string-empty-p body)))
-      (push body parts))
-    (dolist (qid ids)
-      (push (format "[[memo-judgment-for:id:%s]]" qid) parts))
-    (memo-ui--append-property-node
-     title "judgment"
-     (list (cons "CREATED" (memo-ui--org-timestamp-now)))
-     (mapconcat #'identity (nreverse parts) "\n"))))
-
-;;; Worklog creation
-
-(defun memo-ui--org-timestamp-now ()
-  "Return an Org inactive timestamp for the current time."
-  (format-time-string "[%Y-%m-%d %a %H:%M]"))
-
-(defun memo-ui--generate-org-id ()
-  "Generate a new Org ID not present in the current buffer."
-  (require 'org-id)
-  (catch 'found
-    (dotimes (_ 10)
-      (let ((id (if (fboundp 'org-id-new)
-                    (org-id-new)
-                  (format "memo-%s" (format-time-string "%Y%m%dT%H%M%S")))))
-        (unless (save-excursion
-                  (goto-char (point-min))
-                  (re-search-forward (concat "^[ \t]*:ID:[ \t]+" (regexp-quote id) "[ \t]*$") nil t))
-          (throw 'found id))))
-    (format "memo-%s-%d" (format-time-string "%Y%m%dT%H%M%S") (random 1000000))))
-
-(defun memo-ui--normalize-occurred (occurred default)
-  "Normalize OCCURRED timestamp string or return DEFAULT."
-  (if (and (stringp occurred) (not (string-empty-p (string-trim occurred))))
-      (let ((s (string-trim occurred)))
-        (if (string-match-p "^[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}$" s)
-            (format "<%s>" s)
-          s))
-    default))
-
-(defun memo-ui-add-worklog (target-org-id title &optional body occurred)
-  "Append a new worklog heading at the end of the current Org buffer (prototype).
-Uses candidate fields OCCURRED/CREATED/TARGET_ID and a generated Org ID; saves
-the buffer after insertion. OCCURRED defaults to the current time."
-  (interactive
-   (list (read-string "Target Org ID (empty=unattributed): "
-                      (or (and (derived-mode-p 'org-mode) (org-entry-get nil "ID")) ""))
-         (read-string "Title: ")
-         (read-string "Body (optional): ")
-         (read-string "Occurred (Org timestamp or YYYY-MM-DD, empty=now): ")))
-  (unless (derived-mode-p 'org-mode)
-    (user-error "Not in an Org buffer"))
-  (unless buffer-file-name
-    (user-error "Buffer is not visiting a file"))
-  (unless (and (stringp title) (not (string-empty-p title)))
-    (user-error "Title is required"))
-  (let ((id (memo-ui--generate-org-id))
-        (ts (memo-ui--org-timestamp-now))
-        (occ (memo-ui--normalize-occurred occurred (memo-ui--org-timestamp-now))))
-    (save-excursion
-      (goto-char (point-max))
-      (unless (bolp) (insert "\n"))
-      (unless (bolp) (insert "\n"))
-      (insert (format "\n* %s\n" title))
-      (insert ":PROPERTIES:\n")
-      (insert (format ":ID: %s\n" id))
-      (insert ":KIND: worklog\n")
-      (when (and (stringp target-org-id) (not (string-empty-p target-org-id)))
-        (insert (format ":TARGET_ID: %s\n" target-org-id)))
-      (insert (format ":CREATED: %s\n" ts))
-      (insert (format ":OCCURRED: %s\n" occ))
-      (insert ":END:\n")
-      (when (and (stringp body) (not (string-empty-p body)))
-        (insert body "\n")))
-    (save-buffer)
-    id))
-
-;;; AI session views (D76, D129 prototype)
+;;; AI session views;;; AI session views (D76, D129 prototype)
 
 (define-derived-mode memo-ui-sessions-mode special-mode "Memo-Sessions"
   "Major mode for stored AI sessions.")
@@ -1531,7 +1144,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
     (unless (equal (downcase (string-trim (or (plist-get node :kind) ""))) "task")
       (user-error "Not a formal task"))
     (unless (equal state "DONE")
-      (let ((res (memo-ui--send-bind (memo-ui--focus-bind "task.complete"))))
+      (let ((res (memo-modify-send-bind (memo-ui--focus-bind "task.complete"))))
         (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id)
         res))))
 
@@ -1540,7 +1153,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
   (interactive (list (completing-read "New state: "
                                       '("TODO" "DOING" "WAITING" "DONE" "CANCELLED")
                                       nil t)))
-  (let ((res (memo-ui--send-bind (memo-ui--focus-bind "task.set-state" (list :state state)))))
+  (let ((res (memo-modify-send-bind (memo-ui--focus-bind "task.set-state" (list :state state)))))
     (memo-ui--refresh-task-focus (current-buffer) memo-ui--focus-org-id)
     res))
 
@@ -1553,7 +1166,7 @@ the buffer after insertion. OCCURRED defaults to the current time."
                (log-file (read-file-name "Worklog file: " nil nil t
                                          (or memo-ui-default-worklog-file
                                              (plist-get file :realPath)))))
-    (memo-ui-add-progress-for-task id log-file title body)))
+    (memo-org-add-progress-for-task id log-file title body)))
 
 ;;; Timeline view
 
@@ -2102,54 +1715,6 @@ the buffer after insertion. OCCURRED defaults to the current time."
   (let ((buf (get-buffer-create memo-ui-relations-buffer)))
     (memo-ui--refresh-relations buf org-id relation direction)
     (pop-to-buffer buf)))
-
-;;; Relation editing
-
-(defun memo-ui--file-hash (file)
-  "Return SHA-256 hex of FILE bytes."
-  (with-temp-buffer
-    (set-buffer-multibyte nil)
-    (insert-file-contents-literally file)
-    (secure-hash 'sha256 (current-buffer))))
-
-(defun memo-ui-add-relation (relation target-org-id &optional description)
-  "Append a memo relation link at the current Org heading (D131).
-RELATION is one of the registered memo relations; TARGET-ORG-ID is the target
-stable Org ID; DESCRIPTION is optional."
-  (interactive
-   (list (completing-read "Relation: "
-                          '("memo-material-for" "memo-supports"
-                            "memo-counters" "memo-judgment-for")
-                          nil t nil nil "memo-material-for")
-         (read-string "Target Org ID: ")
-         (read-string "Description (optional): ")))
-  (unless (derived-mode-p 'org-mode)
-    (user-error "Not in an Org buffer"))
-  (let* ((id (org-entry-get nil "ID"))
-         (file buffer-file-name))
-    (unless (and id (not (string-empty-p id)))
-      (user-error "Current heading has no Org ID"))
-    (unless file
-      (user-error "Buffer is not visiting a file"))
-    ;; D103: flush pending Eglot edits before a Live-related request.
-    (when (and (fboundp 'memo-eglot-adapter-immediate-send)
-               (fboundp 'eglot-managed-p)
-               (eglot-managed-p))
-      (memo-eglot-adapter-immediate-send (current-buffer)))
-    (let* ((real (file-truename file))
-           (hash (memo-ui--file-hash file))
-           (params (append (list :relation relation
-                                 :targetOrgId target-org-id)
-                           (when (and description (not (string-empty-p description)))
-                             (list :description description))))
-           (bind (list :operation "relation.add"
-                       :target (list :kind "node" :orgId id)
-                       :realPath real
-                       :accessPath file
-                       :readMode "saved"
-                       :savedHash hash
-                       :params params)))
-      (memo-ui--send-bind bind))))
 
 (provide 'memo-ui)
 ;;; memo-ui.el ends here

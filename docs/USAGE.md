@@ -206,7 +206,7 @@ SCHEDULED: <2026-12-30 Wed 09:00> DEADLINE: <2026-12-31 Thu 18:00>
 实验正文，可包含 [[memo-material-for:id:0b6f5d1e-4c3a-4f7e-9a11-5f2d8c7e2001][检索问题]]。
 ```
 
-> 注意：解析器只识别上述六种 TODO 关键字；自定义 `org-todo-keywords` 中的其他状态不会被识别为任务状态。`memo-ui-configure-org-todo-keywords` 在加载 UI 时会为 Org 注册这六个关键字。
+> 注意：解析器只识别上述六种 TODO 关键字；自定义 `org-todo-keywords` 中的其他状态不会被识别为任务状态。`memo-org-configure-todo-keywords` 在加载 `memo-org` 时会为 Org 注册这六个关键字。
 
 ## 6. Emacs 视图与命令
 
@@ -327,19 +327,19 @@ SCHEDULED: <2026-12-30 Wed 09:00> DEADLINE: <2026-12-31 Thu 18:00>
 
 | 命令 | 适用上下文 | 行为 |
 |---|---|---|
-| `memo-ui-add-task` | 当前访问文件的 Org Buffer | 在文件末尾追加 `* <STATE> 标题`，写入生成的 ID 与 `KIND: task`，随后 `save-buffer`；默认状态 TODO |
-| `memo-ui-add-project` | Org Buffer | 追加 `* PROJ 标题`，写入 ID 与 `KIND: project` |
-| `memo-ui-add-journal` | Org Buffer | 追加 `KIND: journal`，写入 `DATE`（可补写日期 `YYYY-MM-DD`，空为当前时间）与 `CREATED` |
-| `memo-ui-add-note` / `-question` / `-judgment` | Org Buffer | 追加对应 `KIND` 节点；Judgment 可传逗号分隔的问题 Org ID，自动写入 `memo-judgment-for` 链接 |
-| `memo-ui-add-worklog` | Org Buffer | 追加 `KIND: worklog`，交互输入目标 Org ID（可空=无归属）、标题、正文、`OCCURRED`（Org 时间戳或 `YYYY-MM-DD`，空=当前时间），写入 `CREATED` 并保存 |
-| `memo-ui-add-relation` | 光标位于带 `:ID:` 的 Org 标题 | 通过 `memo/modify` 的 `relation.add` 在该标题直接正文末尾追加 `[[memo-<关系>:id:<目标>]]` |
+| `memo-org-add-task` | 当前访问文件的 Org Buffer | 在文件末尾追加 `* <STATE> 标题`，写入生成的 ID 与 `KIND: task`，随后 `save-buffer`；默认状态 TODO |
+| `memo-org-add-project` | Org Buffer | 追加 `* PROJ 标题`，写入 ID 与 `KIND: project` |
+| `memo-org-add-journal` | Org Buffer | 追加 `KIND: journal`，写入 `DATE`（可补写日期 `YYYY-MM-DD`，空为当前时间）与 `CREATED` |
+| `memo-org-add-note` / `-question` / `-judgment` | Org Buffer | 追加对应 `KIND` 节点；Judgment 可传逗号分隔的问题 Org ID，自动写入 `memo-judgment-for` 链接 |
+| `memo-org-add-worklog` | Org Buffer | 追加 `KIND: worklog`，交互输入目标 Org ID（可空=无归属）、标题、正文、`OCCURRED`（Org 时间戳或 `YYYY-MM-DD`，空=当前时间），写入 `CREATED` 并保存 |
+| `memo-org-add-relation` | 光标位于带 `:ID:` 的 Org 标题 | 通过 `memo/modify` 的 `relation.add` 在该标题直接正文末尾追加 `[[memo-<关系>:id:<目标>]]` |
 | `memo-ui-add-progress` | 任务视图行上 | 为目标任务在指定 Org 文件末尾追加工作日志（交互不询问 `OCCURRED`，总是当前时间） |
-| `memo-ui-promote-node` | Org 候选标题上 | 就地转正；**要求标题已有 `:ID:`**（无 ID 候选请用候选视图 `p`） |
-| `memo-ui-convert-to-project` | Org 正式任务标题上 | 就地转项目（KIND→project、状态→PROJ、移除 `NEXT`/`AVAILABLE_FROM`） |
+| `memo-org-promote-node` | Org 候选标题上 | 就地转正；**要求标题已有 `:ID:`**（无 ID 候选请用候选视图 `p`） |
+| `memo-org-convert-to-project` | Org 正式任务标题上 | 就地转项目（KIND→project、状态→PROJ、移除 `NEXT`/`AVAILABLE_FROM`） |
 | `memo-ui-record` | 任意 | 输入路径与 Org ID 查看 Record |
 | `memo-ui-nodes` | 任意 | 输入 Kind 打开节点列表 |
 
-> 所有 `memo-ui-add-*` 创建命令都是**直接在当前 Emacs Buffer 插入并保存**的本地原型路径，不走 Go 的写前校验；请在目标 Org 文件中或明确的目标文件上下文执行，并注意未保存草稿会一并保存。
+> 所有 `memo-org-add-*` 创建命令都是**直接在当前 Emacs Buffer 插入并保存**的本地原型路径，不走 Go 的写前校验；请在目标 Org 文件中或明确的目标文件上下文执行，并注意未保存草稿会一并保存。
 
 ### 6.4 修改、确认与写安全行为
 
@@ -365,25 +365,25 @@ SCHEDULED: <2026-12-30 Wed 09:00> DEADLINE: <2026-12-31 Thu 18:00>
 
 ### 7.1 任务与项目
 
-1. 在 Org 文件中用 `M-x memo-ui-add-project` / `memo-ui-add-task` 创建正式项目/任务并保存；或直接在 Org 写 `TODO` / `PROJ` 标题。
+1. 在 Org 文件中用 `M-x memo-org-add-project` / `memo-org-add-task` 创建正式项目/任务并保存；或直接在 Org 写 `TODO` / `PROJ` 标题。
 2. `M-x memo-ui-candidates`（或 `C-c m c`）查看候选，选中后 `p` 转正（自动写入 KIND，缺 ID 时生成 UUID）。
 3. `M-x memo-ui-tasks` 查看正式任务列表；`c` 完成、`s` 切换状态、`C` 转项目、`RET` 跳回原文、`f` 进入专注视图。
 4. 任务视图 `M-x memo-ui-tasks-filter` 按状态或直属项目 Org ID 过滤；过滤条件显示在 header line。
-5. 专注视图 `a` 给当前任务追加进度；标题级别的 `M-x memo-ui-add-worklog` 可补记 `OCCURRED` 发生时间。
+5. 专注视图 `a` 给当前任务追加进度；标题级别的 `M-x memo-org-add-worklog` 可补记 `OCCURRED` 发生时间。
 
 ### 7.2 工作时间线
 
-1. 正式任务/项目下（或任意文件）用 `memo-ui-add-worklog` 创建 `KIND: worklog`，填写 `TARGET_ID` 与 `OCCURRED`。
+1. 正式任务/项目下（或任意文件）用 `memo-org-add-worklog` 创建 `KIND: worklog`，填写 `TARGET_ID` 与 `OCCURRED`。
 2. `M-x memo-ui-timeline` 浏览；`n`/`p` 翻页；`RET` 跳回原文。
 3. `M-x memo-ui-timeline-date` 或 `M-x memo-ui-timeline-filter` 按日期、区间、项目（含子项目和后代任务）、任务（含后代任务）、标签筛选。
 4. 任务完成事件由正式任务状态自动派生；若任务从未经过系统操作完成，但当前 `DONE` 且有 `CLOSED`，时间线按 `CLOSED` 当日 00:00 合成一条回退事件（不改写原文）。
 
 ### 7.3 日记、问题与判断
 
-1. 日记：在 Org Buffer 中 `M-x memo-ui-add-journal`（可指定补写日期），`M-x memo-ui-journals` 浏览、过滤、跳转。
-2. 问题与笔记：`memo-ui-add-question` / `memo-ui-add-note`，用 `memo-ui-questions` / `memo-ui-notes` 浏览。
-3. 判断：`memo-ui-add-judgment` 创建并关联问题 ID；或在日志现场用普通小节写 `KIND: judgment`。
-4. 在来源日志/判断正文写 `memo-*` 链接，或用 `memo-ui-add-relation`（当前标题需有 ID）补写；用 `memo-ui-relations` 按正向/反向查询。
+1. 日记：在 Org Buffer 中 `M-x memo-org-add-journal`（可指定补写日期），`M-x memo-ui-journals` 浏览、过滤、跳转。
+2. 问题与笔记：`memo-org-add-question` / `memo-org-add-note`，用 `memo-ui-questions` / `memo-ui-notes` 浏览。
+3. 判断：`memo-org-add-judgment` 创建并关联问题 ID；或在日志现场用普通小节写 `KIND: judgment`。
+4. 在来源日志/判断正文写 `memo-*` 链接，或用 `memo-org-add-relation`（当前标题需有 ID）补写；用 `memo-ui-relations` 按正向/反向查询。
 5. 查看某条记录的 Record 范围及被排除的独立子记录：任务视图 `v`，或 `M-x memo-ui-record`。
 
 ### 7.4 搜索
@@ -426,8 +426,8 @@ SCHEDULED: <2026-12-30 Wed 09:00> DEADLINE: <2026-12-31 Thu 18:00>
 | 差异查看 | `memo/diff` 与独立差异视图可用；确认弹窗不自动提供“查看差异”入口，只展示变化摘要与当前内容 |
 | 会话/AI | 仅原始记录读写与人工结论；材料正文 blob 无读取 RPC/UI；无 AI 客户端、无模型调用、无选材提交 UI（`internal/app/ai.go` 仅测试覆盖）；会话未接入统一搜索/列表查询 |
 | 节点列表 | 固定 `limit` 默认 100，无分页/排序 |
-| 候选转正（Org 命令） | `memo-ui-promote-node` 仍要求已有 ID，而候选视图与后端已支持无 ID 候选（D134）；两个入口不一致 |
-| 进度补记时间 | 只有 `memo-ui-add-worklog` 交互询问 `OCCURRED`；任务视图 `a` 与专注视图 `a` 固定用当前时间，未透传补记时间 |
+| 候选转正（Org 命令） | `memo-org-promote-node` 仍要求已有 ID，而候选视图与后端已支持无 ID 候选（D134）；两个入口不一致 |
+| 进度补记时间 | 只有 `memo-org-add-worklog` 交互询问 `OCCURRED`；任务视图 `a` 与专注视图 `a` 固定用当前时间，未透传补记时间 |
 | 会话结论编辑 | 单行 `read-string` 输入，不支持多行结论编辑 |
 | 索引实时性 | 无文件系统事件监听；外部编辑器保存最长约 30 秒后才被扫描发现（可手动 `memo-ui-sync`） |
 | 解析子集 | 固定 6 个 TODO 关键字；仅解析标准属性抽屉、规划行、LOGBOOK、方括号链接与时间戳；不处理自定义 TODO 序列、归档子树（ARCHIVE 仅标签过滤）、脚注/表格等业务语义 |
